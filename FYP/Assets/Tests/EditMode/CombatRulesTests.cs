@@ -143,6 +143,28 @@ public class CombatRulesTests
     }
 
     [Test]
+    public void Stamina_DoesNotRegenerateWhileActing()
+    {
+        var s = new StaminaPool(100f, 15f, 0.8f);
+        s.Spend(50f);
+        s.Tick(3f, canRegenerate: false);   // a long attack or block
+        Assert.AreEqual(50f, s.Current, Tol);
+    }
+
+    [Test]
+    public void Stamina_DelayStartsAgainAfterActing()
+    {
+        var s = new StaminaPool(100f, 15f, 0.8f);
+        s.Spend(50f);
+        s.Tick(2f);                         // waited out the delay and regained 18
+        s.Tick(0.5f, canRegenerate: false); // then acted (blocked) without spending
+        s.Tick(0.79f);                      // the delay runs again from the end of the action
+        Assert.AreEqual(50f + 15f * 1.2f, s.Current, Tol);
+        s.Tick(0.21f);
+        Assert.AreEqual(50f + 15f * 1.4f, s.Current, Tol);
+    }
+
+    [Test]
     public void Stamina_StopsAtMax()
     {
         var s = new StaminaPool(100f, 25f, 0.8f);
