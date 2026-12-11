@@ -81,7 +81,7 @@ Every attack and block uses one of three directions: Left, Right or Top. A block
 
 ### Stamina
 
-Both fighters have 100 stamina. It regenerates at 15 per second, only while the fighter is idle or walking (not attacking, blocking, rolling, stunned or staggered), and only after 0.8 seconds without spending or acting. At zero stamina the fighter cannot attack or dodge, and blocks break instantly.
+Both fighters have 100 stamina. It regenerates at 15 per second, only while the fighter is idle or walking (not running, attacking, blocking, rolling, stunned or staggered), and only after 0.8 seconds without spending or acting. At zero stamina the fighter cannot attack or dodge, and blocks break instantly.
 
 ### Poise and stagger
 
