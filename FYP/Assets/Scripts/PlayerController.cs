@@ -169,6 +169,9 @@ public class PlayerController : MonoBehaviour
     /// <summary>True while a roll is playing.</summary>
     public bool IsDodging => rolling;
 
+    /// <summary>True while running (faster than walking pace). Running costs no stamina, but stamina doesn't regenerate meanwhile.</summary>
+    public bool IsRunning => horizontalVelocity.sqrMagnitude > walkSpeed * walkSpeed * 1.1f * 1.1f;
+
     /// <summary>The body the player is locked on to, or null.</summary>
     public HitBody LockTarget { get; private set; }
 
