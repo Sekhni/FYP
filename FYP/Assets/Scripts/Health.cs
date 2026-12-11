@@ -1,13 +1,7 @@
 using System;
 using UnityEngine;
 
-public enum HitResult
-{
-    Ignored,   // already dead
-    Hit,       // took full damage
-    Blocked,   // guard was up and facing the attacker
-    Dodged     // rolling: the hit passed through
-}
+// HitResult (Ignored / Hit / Blocked / Dodged) lives in CombatMath/DefenceRules.cs.
 
 /// <summary>
 /// Health for anything that can be hit (the player and the training dummy).
