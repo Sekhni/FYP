@@ -1,51 +1,49 @@
 using System;
 using UnityEngine;
-
-public enum HitResult
-{
-    Ignored,   // already dead
-    Hit,       // took full damage
-    Blocked,   // guard was up and facing the attacker
-    Dodged     // rolling: the hit passed through
-}
+using UnityEngine.Serialization;
 
 /// <summary>
-/// Health for anything that can be hit (the player and the training dummy).
-/// Call TakeHit to deal damage. It checks, in this order:
-///   1. Rolling (PlayerController.IsDodging)  -> Dodged, no damage
-///   2. Blocking (CombatStateMachine.IsBlocking) while the attacker is in
-///      front of you                          -> Blocked, chip damage only
-///   3. Otherwise                             -> Hit, full damage
-/// Also draws a simple health bar (top-left of the screen, or above the head).
+/// Health for anything that can be hit (the player and the training dummy),
+/// and the place where an incoming attack is resolved. Call TakeHit with the
+/// attack; DefenceRules (CombatMath, unit tested) decides the result from
+/// the defender's state, read from components on the same GameObject:
+///   rolling        PlayerController.IsDodging
+///   guard          IGuard (CombatStateMachine or TrainingDummy): IsBlocking
+///                  and Guard direction; only covers attackers within blockArc
+///   stamina        StaminaComponent (none = blocks never break)
+///   stagger        PoiseComponent (none = never staggered)
+/// Results: Dodged (nothing), Blocked (stamina cost, chip damage, poise only
+/// from heavy attacks), or Hit (damage and poise damage; reduced through a
+/// wrong-direction guard; full when an empty-stamina guard breaks).
+/// Then this applies the damage, spends the stamina and deals the poise
+/// damage (which may stagger), and raises Damaged and HitReceived.
+/// The bars are drawn by CombatHud.
 /// </summary>
 public class Health : MonoBehaviour
 {
+    [Tooltip("Name shown on the HUD. Empty = the GameObject's name.")]
+    [FormerlySerializedAs("barLabel")]
+    [SerializeField] private string displayName = "";
+
     [Header("Health")]
     [SerializeField] private float maxHealth = 100f;
-    [Tooltip("Seconds after reaching 0 before health refills. 0 = never (stays dead).")]
+    [Tooltip("Seconds after reaching 0 before health, stamina and poise refill. 0 = never (stays dead).")]
     [SerializeField] private float refillAfterDeath = 2f;
 
-    [Header("Blocking")]
-    [Tooltip("Share of damage that still gets through a block. 0 = blocks stop everything.")]
-    [Range(0f, 1f)]
-    [SerializeField] private float blockedDamageShare = 0f;
-    [Tooltip("How wide the guard covers, in degrees. 120 = attacks from the front and front-sides are blocked, attacks from behind are not.")]
+    [Header("Defence")]
+    [Tooltip("How wide the guard covers, in degrees. 120 = attacks from the front and front-sides can be blocked, attacks from behind cannot.")]
     [Range(0f, 360f)]
     [SerializeField] private float blockArc = 120f;
+    [Tooltip("Block, wrong-guard and stagger rules (GDD section 4). Keep them the same on every fighter.")]
+    [SerializeField] private DefenceRules rules = new DefenceRules();
 
-    [Header("Health bar")]
-    [SerializeField] private bool showBar = true;
-    [Tooltip("On = bar in the top-left corner (use for the player). Off = bar floats above the head.")]
-    [SerializeField] private bool barInCorner = false;
-    [SerializeField] private string barLabel = "";
-    [SerializeField] private float barHeightAboveFeet = 2.3f;
-
-    private CombatStateMachine combat;
+    private IGuard guard;
     private PlayerController mover;
+    private StaminaComponent stamina;
+    private PoiseComponent poise;
     private float deadTimer;
-    private float flashTimer;
-    private HitResult lastResult;
 
+    public string DisplayName => string.IsNullOrEmpty(displayName) ? name : displayName;
     public float Current { get; private set; }
     public float Max => maxHealth;
     public bool IsDead => Current <= 0f;
@@ -60,17 +58,14 @@ public class Health : MonoBehaviour
     private void Awake()
     {
         Current = maxHealth;
-        combat = GetComponent<CombatStateMachine>();
+        guard = GetComponent<IGuard>();
         mover = GetComponent<PlayerController>();
-        if (string.IsNullOrEmpty(barLabel))
-            barLabel = name;
+        stamina = GetComponent<StaminaComponent>();
+        poise = GetComponent<PoiseComponent>();
     }
 
     private void Update()
     {
-        if (flashTimer > 0f)
-            flashTimer -= Time.deltaTime;
-
         if (IsDead && refillAfterDeath > 0f)
         {
             deadTimer += Time.deltaTime;
@@ -79,38 +74,40 @@ public class Health : MonoBehaviour
         }
     }
 
-    /// <summary>Try to deal damage. 'attacker' is used to check block direction.</summary>
-    public HitResult TakeHit(float damage, Transform attacker)
+    /// <summary>
+    /// Resolve an attack against this fighter and apply the result.
+    /// 'attacker' is used for the guard's arc (null = treated as in front).
+    /// </summary>
+    public HitResult TakeHit(AttackInfo attack, Transform attacker)
     {
-        if (IsDead)
-            return HitResult.Ignored;
-
-        HitResult result;
-        float dealt;
-
-        if (mover != null && mover.IsDodging)
+        var defender = new DefenderState
         {
-            result = HitResult.Dodged;
-            dealt = 0f;
-        }
-        else if (combat != null && combat.IsBlocking && IsInFront(attacker))
-        {
-            result = HitResult.Blocked;
-            dealt = damage * blockedDamageShare;
-        }
-        else
-        {
-            result = HitResult.Hit;
-            dealt = damage;
-        }
+            IsDead = IsDead,
+            IsDodging = mover != null && mover.IsDodging,
+            IsBlocking = guard != null && guard.IsBlocking,
+            AttackerInFront = IsInFront(attacker),
+            Guard = guard != null ? guard.Guard : GuardDirection.Top,
+            StaminaEmpty = stamina != null && stamina.IsEmpty,
+            IsStaggered = poise != null && poise.IsStaggered,
+        };
+        HitOutcome outcome = rules.Resolve(attack, defender);
+        if (outcome.Result == HitResult.Ignored)
+            return outcome.Result;
 
-        Current = Mathf.Max(0f, Current - dealt);
-        lastResult = result;
-        flashTimer = 0.25f;
+        Current = Mathf.Max(0f, Current - outcome.Damage);
 
-        Debug.Log($"[Health] {name}: {result} ({dealt:0} damage) -> {Current:0}/{maxHealth:0}");
-        Damaged?.Invoke(result, dealt);
-        HitReceived?.Invoke(result, attacker);
+        string from = attacker != null ? attacker.name : "?";
+        Debug.Log($"[Health] {name}: {attack.Direction} {(attack.IsHeavy ? "heavy" : "light")} from {from} " +
+                  $"vs {(defender.IsBlocking ? defender.Guard + " guard" : "no guard")} -> {outcome} -> {Current:0}/{maxHealth:0}");
+
+        if (stamina != null)
+            stamina.Spend(outcome.StaminaCost, outcome.Result == HitResult.Blocked ? "block" : "wrong guard");
+        // Poise before HitReceived, so a reaction already knows the hit staggered.
+        if (poise != null && !IsDead)
+            poise.Damage(outcome.PoiseDamage);
+
+        Damaged?.Invoke(outcome.Result, outcome.Damage);
+        HitReceived?.Invoke(outcome.Result, attacker);
 
         if (IsDead)
         {
@@ -119,13 +116,18 @@ public class Health : MonoBehaviour
             Died?.Invoke();
         }
 
-        return result;
+        return outcome.Result;
     }
 
+    /// <summary>Full health, stamina and poise (a respawn).</summary>
     public void Refill()
     {
         Current = maxHealth;
         deadTimer = 0f;
+        if (stamina != null)
+            stamina.Refill();
+        if (poise != null)
+            poise.Refill();
         Refilled?.Invoke();
     }
 
@@ -140,55 +142,5 @@ public class Health : MonoBehaviour
             return true;
 
         return Vector3.Angle(transform.forward, toAttacker) <= blockArc * 0.5f;
-    }
-
-    // ------------------------------------------------------------ Health bar
-
-    private static Texture2D white;
-
-    private void OnGUI()
-    {
-        if (!showBar)
-            return;
-        if (white == null)
-        {
-            white = new Texture2D(1, 1);
-            white.SetPixel(0, 0, Color.white);
-            white.Apply();
-        }
-
-        const float width = 220f, height = 18f;
-        Rect rect;
-
-        if (barInCorner)
-        {
-            rect = new Rect(20f, 20f, width, height);
-        }
-        else
-        {
-            Camera cam = Camera.main;
-            if (cam == null)
-                return;
-            Vector3 screen = cam.WorldToScreenPoint(transform.position + Vector3.up * barHeightAboveFeet);
-            if (screen.z <= 0f)
-                return; // behind the camera
-            rect = new Rect(screen.x - width * 0.5f, Screen.height - screen.y - height, width, height);
-        }
-
-        float fill = maxHealth > 0f ? Current / maxHealth : 0f;
-        Color barColor = flashTimer > 0f
-            ? (lastResult == HitResult.Blocked ? new Color(0.4f, 0.7f, 1f)
-             : lastResult == HitResult.Dodged  ? Color.white
-             :                                   new Color(1f, 0.85f, 0.2f))
-            : new Color(0.85f, 0.15f, 0.15f);
-
-        GUI.color = new Color(0f, 0f, 0f, 0.6f);
-        GUI.DrawTexture(rect, white);
-        GUI.color = barColor;
-        GUI.DrawTexture(new Rect(rect.x + 2f, rect.y + 2f, (rect.width - 4f) * fill, rect.height - 4f), white);
-        GUI.color = Color.white;
-
-        string text = IsDead ? $"{barLabel}  DOWN" : $"{barLabel}  {Current:0}/{maxHealth:0}";
-        GUI.Label(new Rect(rect.x + 6f, rect.y, rect.width, rect.height), text);
     }
 }
