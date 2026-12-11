@@ -3,7 +3,8 @@ using UnityEngine;
 /// <summary>
 /// Stamina as pure maths (GDD section 4): actions spend it, and it
 /// regenerates at RegenRate per second once RegenDelay seconds have passed
-/// without spending. An action is allowed while there is any stamina left,
+/// without spending and without acting (only while idle or walking; see
+/// Tick). An action is allowed while there is any stamina left,
 /// even if it costs more than what is left (stamina then stops at zero); at
 /// zero the fighter can't attack or dodge, and a block breaks.
 /// StaminaComponent runs one of these on a fighter.
@@ -48,11 +49,21 @@ public sealed class StaminaPool
         sinceSpend = 0f;
     }
 
-    /// <summary>Advance time by 'deltaTime' seconds.</summary>
-    public void Tick(float deltaTime)
+    /// <summary>
+    /// Advance time by 'deltaTime' seconds. 'canRegenerate' is false while
+    /// the fighter is acting (attacking, blocking, rolling, stunned or
+    /// staggered): stamina then doesn't come back, and the RegenDelay wait
+    /// starts again once the action is over.
+    /// </summary>
+    public void Tick(float deltaTime, bool canRegenerate = true)
     {
         if (deltaTime <= 0f)
             return;
+        if (!canRegenerate)
+        {
+            sinceSpend = 0f;
+            return;
+        }
 
         // Only the part of this step after the delay runs out regenerates, so
         // the result doesn't depend on the frame rate.
