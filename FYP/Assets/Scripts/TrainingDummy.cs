@@ -1,23 +1,33 @@
 using UnityEngine;
 
 /// <summary>
-/// A practice target that also attacks you, so you can test hitting,
-/// blocking and rolling.
+/// A practice target that guards and attacks in the three directions (GDD
+/// section 4), so you can test hitting, blocking, rolling, stamina and poise.
 ///
-/// Loop: wait -> wind up (turns yellow, telegraphing the swing) -> strike.
-/// The strike hits the player if they are within attackRange and in front of
-/// the dummy. Its colour after the strike tells you what happened:
-///   red  = you got hit,   blue = you blocked,   white = you rolled through.
+/// Guard: while waiting between swings the dummy holds a guard on one side,
+/// shown by a blue ball on that side (its Left, its Right, or above its
+/// head), and changes side every few seconds. It blocks your attacks that
+/// arrive on that side; to hit it, attack from another direction, or empty
+/// its stamina (each block costs some) so the guard breaks.
+///
+/// Attack: wait -> wind up (body yellow, a yellow ball on the side the
+/// strike comes from) -> strike. Block on the side the yellow ball is on as
+/// you see it (that is the dummy's attack direction, mirrored). The strike
+/// is a range-and-arc check, not a blade sweep: this is a test target, not
+/// a fighter. Its body colour after the strike tells you what happened:
+///   red = you got hit,   blue = you blocked,   white = you rolled through.
+/// Each swing costs stamina; with none left it skips the swing.
+///
+/// Poise: hits (and blocked heavy attacks) wear down its poise
+/// (PoiseComponent); at zero it is staggered (purple, leaning, no guard and
+/// no attacks) and takes bonus damage until the stagger ends.
 /// When its health hits 0 it tips over, then stands back up when Health refills.
 ///
-/// The dummy's own strike is a simple range-and-arc check, not a blade
-/// sweep: it is a test target, not a fighter. Hitting the dummy does use
-/// the blade (it has a HitBody).
-///
-/// Add it with the menu: Tools > Blade and Reflex > Add Training Dummy.
+/// Hitting the dummy uses the blade (it has a HitBody). Add it with the menu
+/// Tools > Blade and Reflex > Add Training Dummy.
 /// </summary>
 [RequireComponent(typeof(Health))]
-public class TrainingDummy : MonoBehaviour
+public class TrainingDummy : MonoBehaviour, IGuard
 {
     [Header("Attacking")]
     [SerializeField] private bool attacks = true;
@@ -26,12 +36,21 @@ public class TrainingDummy : MonoBehaviour
     [Tooltip("How long it glows yellow before striking. This is your reaction window.")]
     [SerializeField] private float windUpTime = 0.7f;
     [SerializeField] private float attackDamage = 15f;
+    [Tooltip("Poise damage dealt by a strike that lands.")]
+    [SerializeField] private float attackPoiseDamage = 20f;
+    [Tooltip("Stamina each strike costs (like a light attack).")]
+    [SerializeField] private float attackStaminaCost = 15f;
     [Tooltip("How far the strike reaches, in metres.")]
     [SerializeField] private float attackRange = 2.5f;
     [Tooltip("How wide the strike is, in degrees.")]
     [SerializeField] private float attackArc = 120f;
     [Tooltip("Only start attacking when the player is closer than this.")]
     [SerializeField] private float noticeRange = 6f;
+
+    [Header("Guarding")]
+    [SerializeField] private bool guards = true;
+    [Tooltip("Shortest and longest time, in seconds, before the guard moves to another side.")]
+    [SerializeField] private Vector2 guardChangeInterval = new Vector2(2f, 4f);
 
     [Header("Facing")]
     [SerializeField] private bool facePlayer = true;
@@ -44,34 +63,75 @@ public class TrainingDummy : MonoBehaviour
     [SerializeField] private Color blockedColour = new Color(0.3f, 0.6f, 1f);
     [SerializeField] private Color dodgedColour = Color.white;
     [SerializeField] private Color hurtColour = new Color(1f, 0.5f, 0.5f);
+    [SerializeField] private Color staggeredColour = new Color(0.6f, 0.3f, 0.9f);
+    [SerializeField] private Color guardMarkerColour = new Color(0.3f, 0.6f, 1f);
+
+    [Header("Direction markers (dummy's local space)")]
+    [Tooltip("Where the Left and Right balls sit: x = sideways distance, y = height, z = forward.")]
+    [SerializeField] private Vector3 sideMarker = new Vector3(0.65f, 1.3f, 0.25f);
+    [Tooltip("Where the Top ball sits.")]
+    [SerializeField] private Vector3 topMarker = new Vector3(0f, 2.25f, 0.25f);
+    [SerializeField] private float markerSize = 0.22f;
 
     private enum Phase { Waiting, WindUp, ShowResult }
 
     private Health health;
+    private StaminaComponent stamina;
+    private PoiseComponent poise;
     private Health player;
     private Renderer[] renderers;
     private MaterialPropertyBlock block;
     private Phase phase = Phase.Waiting;
     private float timer;
+    private float guardTimer;
     private Color currentColour;
     private float hurtFlash;
+    private float blockFlash;
     private Quaternion uprightRotation;
+    private GuardDirection attackDirection;
+    private Transform marker;
+    private Renderer markerRenderer;
 
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     private static readonly int ColorId = Shader.PropertyToID("_Color");
 
+    // ---- IGuard (read by Health) ----
+
+    /// <summary>The guard is up only while waiting between swings, alive and not staggered.</summary>
+    public bool IsBlocking => guards && phase == Phase.Waiting && !health.IsDead && !IsStaggered;
+
+    public GuardDirection Guard { get; private set; } = GuardDirection.Top;
+
+    /// <summary>The side of the current (or last) strike, from the dummy's point of view.</summary>
+    public GuardDirection AttackDirection => attackDirection;
+
+    /// <summary>True while winding up a strike (the HUD shows the incoming direction).</summary>
+    public bool IsWindingUp => phase == Phase.WindUp && !health.IsDead;
+
+    private bool IsStaggered => poise != null && poise.IsStaggered;
+
     private void Awake()
     {
         health = GetComponent<Health>();
-        renderers = GetComponentsInChildren<Renderer>();
+        stamina = GetComponent<StaminaComponent>();
+        poise = GetComponent<PoiseComponent>();
+        renderers = GetComponentsInChildren<Renderer>();   // before the marker is added
         block = new MaterialPropertyBlock();
         uprightRotation = transform.rotation;
         currentColour = idleColour;
         timer = timeBetweenAttacks;
+        Guard = RandomOtherDirection(GuardDirection.Top);
+        guardTimer = Random.Range(guardChangeInterval.x, guardChangeInterval.y);
+        CreateMarker();
 
         health.Damaged += OnDamaged;
         health.Died += OnDied;
         health.Refilled += OnRefilled;
+        if (poise != null)
+        {
+            poise.StaggerStarted += OnStaggerStarted;
+            poise.StaggerEnded += OnStaggerEnded;
+        }
     }
 
     private void Start()
@@ -90,31 +150,65 @@ public class TrainingDummy : MonoBehaviour
 
     private void OnDestroy()
     {
-        if (health == null)
-            return;
-        health.Damaged -= OnDamaged;
-        health.Died -= OnDied;
-        health.Refilled -= OnRefilled;
+        if (health != null)
+        {
+            health.Damaged -= OnDamaged;
+            health.Died -= OnDied;
+            health.Refilled -= OnRefilled;
+        }
+        if (poise != null)
+        {
+            poise.StaggerStarted -= OnStaggerStarted;
+            poise.StaggerEnded -= OnStaggerEnded;
+        }
     }
 
     private void Update()
     {
         if (hurtFlash > 0f)
             hurtFlash -= Time.deltaTime;
+        if (blockFlash > 0f)
+            blockFlash -= Time.deltaTime;
 
         if (health.IsDead)
         {
             ApplyColour(Color.grey);
+            ShowMarker(false, default, default);
+            return;
+        }
+
+        if (IsStaggered)
+        {
+            ApplyColour(hurtFlash > 0f ? hurtColour : staggeredColour);
+            ShowMarker(false, default, default);
             return;
         }
 
         if (facePlayer && player != null)
             TurnTowards(player.transform.position);
 
+        UpdateGuard();
         if (attacks && player != null)
             UpdateAttack();
 
-        ApplyColour(hurtFlash > 0f ? hurtColour : currentColour);
+        Color body = hurtFlash > 0f ? hurtColour : blockFlash > 0f ? blockedColour : currentColour;
+        ApplyColour(body);
+
+        if (phase == Phase.WindUp)
+            ShowMarker(true, attackDirection, windUpColour);
+        else
+            ShowMarker(IsBlocking, Guard, guardMarkerColour);
+    }
+
+    private void UpdateGuard()
+    {
+        if (!guards)
+            return;
+        guardTimer -= Time.deltaTime;
+        if (guardTimer > 0f)
+            return;
+        Guard = RandomOtherDirection(Guard);
+        guardTimer = Random.Range(guardChangeInterval.x, guardChangeInterval.y);
     }
 
     private void UpdateAttack()
@@ -126,13 +220,15 @@ public class TrainingDummy : MonoBehaviour
             case Phase.Waiting:
                 if (timer <= 0f)
                 {
-                    if (Flat(player.transform.position - transform.position).magnitude > noticeRange)
+                    if (Flat(player.transform.position - transform.position).magnitude > noticeRange
+                        || (stamina != null && !stamina.TrySpend(attackStaminaCost, "strike")))
                     {
-                        timer = 0.5f;   // player too far: check again shortly
+                        timer = 0.5f;   // player too far, or out of stamina: check again shortly
                         break;
                     }
                     phase = Phase.WindUp;
                     timer = windUpTime;
+                    attackDirection = RandomDirection();
                     currentColour = windUpColour;
                 }
                 break;
@@ -165,7 +261,8 @@ public class TrainingDummy : MonoBehaviour
         if (!inReach)
             return idleColour;   // whiffed
 
-        switch (player.TakeHit(attackDamage, transform))
+        var attack = new AttackInfo(attackDamage, attackPoiseDamage, attackDirection, false);
+        switch (player.TakeHit(attack, transform))
         {
             case HitResult.Blocked: return blockedColour;
             case HitResult.Dodged:  return dodgedColour;
@@ -180,6 +277,23 @@ public class TrainingDummy : MonoBehaviour
     {
         if (result == HitResult.Hit)
             hurtFlash = 0.15f;
+        else if (result == HitResult.Blocked)
+            blockFlash = 0.15f;
+    }
+
+    private void OnStaggerStarted()
+    {
+        // Lose the swing in progress and lean forward, off balance.
+        phase = Phase.Waiting;
+        timer = timeBetweenAttacks;
+        currentColour = idleColour;
+        transform.rotation = uprightRotation * Quaternion.Euler(20f, 0f, 0f);
+    }
+
+    private void OnStaggerEnded()
+    {
+        if (!health.IsDead)
+            transform.rotation = uprightRotation;
     }
 
     private void OnDied()
@@ -194,9 +308,52 @@ public class TrainingDummy : MonoBehaviour
     private void OnRefilled()
     {
         transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+        uprightRotation = transform.rotation;
+    }
+
+    // ------------------------------------------------------------ Marker
+
+    // One small ball that shows the guard side (blue) or the incoming strike (yellow).
+    private void CreateMarker()
+    {
+        GameObject ball = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        ball.name = "Direction Marker";
+        Destroy(ball.GetComponent<Collider>());   // combat uses no colliders; this is only a visual
+        marker = ball.transform;
+        marker.SetParent(transform, false);
+        marker.localScale = Vector3.one * markerSize;
+        markerRenderer = ball.GetComponent<Renderer>();
+        markerRenderer.enabled = false;
+    }
+
+    private void ShowMarker(bool show, GuardDirection direction, Color colour)
+    {
+        if (markerRenderer == null)
+            return;
+        markerRenderer.enabled = show;
+        if (!show)
+            return;
+
+        // The dummy's own Left is its local -x.
+        marker.localPosition = direction == GuardDirection.Top ? topMarker
+            : new Vector3(direction == GuardDirection.Left ? -sideMarker.x : sideMarker.x, sideMarker.y, sideMarker.z);
+        markerRenderer.GetPropertyBlock(block);
+        block.SetColor(BaseColorId, colour);
+        block.SetColor(ColorId, colour);
+        markerRenderer.SetPropertyBlock(block);
     }
 
     // ------------------------------------------------------------ Helpers
+
+    private static GuardDirection RandomDirection()
+    {
+        return (GuardDirection)Random.Range(0, 3);
+    }
+
+    private static GuardDirection RandomOtherDirection(GuardDirection current)
+    {
+        return (GuardDirection)(((int)current + Random.Range(1, 3)) % 3);
+    }
 
     private void TurnTowards(Vector3 point)
     {

@@ -14,11 +14,15 @@ using UnityEngine.Serialization;
 ///   middle of the view, and again to let go. While locked on the player
 ///   always faces the target: W / S walk towards and away from it, A / D
 ///   strafe around it, and there is no running. The camera then follows the
-///   lock, so the mouse / right stick are kept free for choosing the guard
-///   direction (GDD section 3). The lock breaks if the target
-///   dies, is disabled, or gets further than lockOnBreakRange away.
+///   lock, so the mouse / right stick choose the guard direction instead
+///   (GDD section 3): a quick mouse flick or a stick push left, right or up
+///   sets Guard, which CombatStateMachine uses for blocks and
+///   attacks. The lock breaks if the target dies, is disabled, or gets
+///   further than lockOnBreakRange away.
 /// - Space rolls in the direction you are pressing: relative to the camera,
 ///   or relative to the target while locked on (forward if nothing is pressed).
+///   A roll costs rollStaminaCost (StaminaComponent, if present) and is
+///   refused when stamina is empty.
 /// - While blocking (right mouse, handled by CombatStateMachine) you can turn
 ///   (towards the direction you press) but not walk. You can roll out of a block.
 /// - The mouse cursor is locked to the game window. Esc frees it, click to lock again.
@@ -73,6 +77,19 @@ public class PlayerController : MonoBehaviour
         new Keyframe(0.75f, 0.9f), new Keyframe(1f, 1f));
     [Tooltip("Safety: end the roll after this many seconds even if the animation never reported finishing.")]
     [SerializeField] private float rollFailSafeSeconds = 3f;
+    [Tooltip("Stamina a roll costs (GDD frame data: 20). Refused only when stamina is empty.")]
+    [SerializeField] private float rollStaminaCost = 20f;
+
+    [Header("Guard direction (while locked on)")]
+    [Tooltip("Guard direction at the start.")]
+    [SerializeField] private GuardDirection startGuard = GuardDirection.Top;
+    [Tooltip("Mouse movement, in pixels, that counts as a flick (left, right or up).")]
+    [SerializeField] private float mouseFlickDistance = 40f;
+    [Tooltip("A flick must happen within this many seconds of mouse movement; a slower drift is ignored.")]
+    [SerializeField] private float mouseFlickTime = 0.15f;
+    [Tooltip("How far the right stick must be pushed (0-1) to choose a direction.")]
+    [Range(0.2f, 1f)]
+    [SerializeField] private float stickGuardThreshold = 0.6f;
 
     [Header("Turning")]
     [Tooltip("Degrees per second the player turns to face the direction they are moving (not locked on).")]
@@ -126,6 +143,9 @@ public class PlayerController : MonoBehaviour
 
     private CharacterController controller;
     private CombatStateMachine combat;
+    private StaminaComponent stamina;
+    private Vector2 flickSum;      // mouse movement in the current flick
+    private float flickAge;        // seconds since the current flick started
     private Vector3 horizontalVelocity;
     private Vector3 velocitySmoothing;
     private float verticalVelocity;
@@ -141,7 +161,7 @@ public class PlayerController : MonoBehaviour
     private const float DegreesPerMetre = 2f;
 
     private const string RollTag = "Dodge";     // tag on the Dodge state in PlayerAnimator
-    private const string AttackTag = "Attack";  // tag on every attack state (Attack_Light_1..3, Attack_Heavy)
+    private const string AttackTag = "Attack";  // tag on every attack state (Attack_Light_Left / _Right / _Top, Attack_Heavy)
 
     /// <summary>Current horizontal speed in metres per second.</summary>
     public float CurrentSpeed => horizontalVelocity.magnitude;
@@ -173,6 +193,12 @@ public class PlayerController : MonoBehaviour
     /// <summary>Raised when the lock-on target changes (null = lock released).</summary>
     public event Action<HitBody> LockTargetChanged;
 
+    /// <summary>
+    /// The guard direction (GDD section 3): which side blocks cover and which
+    /// side attacks come from. Changed only while locked on.
+    /// </summary>
+    public GuardDirection Guard { get; private set; }
+
     private bool IsAttacking => combat != null && !combat.CanMove;
     private bool IsBlocking => combat != null && combat.IsBlocking;
 
@@ -180,6 +206,8 @@ public class PlayerController : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         combat = GetComponent<CombatStateMachine>();
+        stamina = GetComponent<StaminaComponent>();
+        Guard = startGuard;
 
         if (animator == null)
             animator = GetComponentInChildren<Animator>();
@@ -207,6 +235,7 @@ public class PlayerController : MonoBehaviour
     {
         UpdateCursorLock();
         UpdateLockOn();
+        UpdateGuardDirection();
 
         Vector2 input = ReadMoveInput();   // x = A/D, y = W/S
 
@@ -217,7 +246,8 @@ public class PlayerController : MonoBehaviour
         // ---- Roll ----
         if (rolling)
             UpdateRoll();
-        else if (IsRollPressed() && !IsAttacking && controller.isGrounded)
+        else if (IsRollPressed() && !IsAttacking && controller.isGrounded
+                 && (stamina == null || stamina.TrySpend(rollStaminaCost, "roll")))
             StartRoll(input);
 
         // ---- Attack step ----
@@ -408,6 +438,54 @@ public class PlayerController : MonoBehaviour
         return to.sqrMagnitude <= range * range;
     }
 
+    // ------------------------------------------------------- Guard direction
+
+    // While locked on, a quick mouse flick or a right-stick push left, right
+    // or up picks the guard (GDD section 3; down does nothing). The mouse
+    // isn't turning the camera then (LockOnCamera follows the target).
+    private void UpdateGuardDirection()
+    {
+        if (!IsLockedOn)
+        {
+            flickSum = Vector2.zero;
+            return;
+        }
+
+        Mouse mouse = Mouse.current;
+        if (mouse != null && Cursor.lockState == CursorLockMode.Locked)
+        {
+            Vector2 delta = mouse.delta.ReadValue();
+            if (delta.sqrMagnitude > 0f)
+            {
+                // Start a new flick if the last movement was too long ago.
+                if (flickSum == Vector2.zero || flickAge > mouseFlickTime)
+                {
+                    flickSum = Vector2.zero;
+                    flickAge = 0f;
+                }
+                flickSum += delta;
+                if (GuardMath.TryReadDirection(flickSum, mouseFlickDistance, out GuardDirection flicked))
+                {
+                    SetGuard(flicked);
+                    flickSum = Vector2.zero;
+                }
+            }
+            flickAge += Time.deltaTime;
+        }
+
+        Gamepad pad = Gamepad.current;
+        if (pad != null && GuardMath.TryReadDirection(pad.rightStick.ReadValue(), stickGuardThreshold, out GuardDirection pushed))
+            SetGuard(pushed);
+    }
+
+    private void SetGuard(GuardDirection direction)
+    {
+        if (direction == Guard)
+            return;
+        Guard = direction;
+        Debug.Log($"[Combat] {name} guard -> {direction}");
+    }
+
     // ------------------------------------------------- Timed roll / attack
 
     private void StartRoll(Vector2 input)
@@ -554,7 +632,7 @@ public class PlayerController : MonoBehaviour
         Gamepad pad = Gamepad.current;
         if (pad != null)
         {
-            // (The right stick turns the camera, or later chooses the guard
+            // (The right stick turns the camera, or chooses the guard
             // direction while locked on; it never moves the player.)
             Vector2 stick = pad.leftStick.ReadValue();
             if (stick.magnitude > stickDeadZone && stick.sqrMagnitude > input.sqrMagnitude)

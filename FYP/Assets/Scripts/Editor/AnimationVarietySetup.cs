@@ -13,8 +13,9 @@ using UnityEngine;
 ///    "Idle Variants" tree on IdleVariant (four idle clips);
 ///    PlayerController drifts between them while standing still. Each idle
 ///    bakes its root movement into the pose so the feet don't slide.
-/// 2. Attacks: three light swings, states Attack_Light_1..3 (AttackLight
-///    trigger + AttackIndex 0-2), and the old attack state becomes
+/// 2. Attacks: one light swing per guard direction, states
+///    Attack_Light_Left / _Right / _Top (AttackLight trigger + AttackIndex
+///    0-2, the GuardDirection value), and the old attack state becomes
 ///    Attack_Heavy (AttackHeavy trigger). Each light clip gets the
 ///    ActiveStart / ActiveEnd / AttackEnd Animation Events, placed where the
 ///    sword tip moves fastest (measured: tip speed above ~15 m/s).
@@ -36,17 +37,26 @@ public static class AnimationVarietySetup
         Anim + "sword and shield idle (3).fbx",
     };
 
-    // Light swing clips and their event times (fraction of the clip):
-    // ActiveStart, ActiveEnd, AttackEnd. Measured by sampling each clip on
-    // the Paladin in 2% steps and tracking the blade tip (mixamorig:Sword_joint
-    // + HitCalculator's tipLocal): ActiveStart/ActiveEnd bracket the frames
-    // where the tip moves faster than ~15 m/s (clip played at 1x); AttackEnd is where the swing
-    // has settled, chosen by eye (about 0.70).
-    private static readonly (string path, float start, float end, float done)[] LightAttacks =
+    // One light swing per guard direction, in GuardDirection order (the
+    // AttackIndex value): Left, Right, Top. The direction is the side the
+    // swing starts on, from the attacker's point of view, measured by
+    // sampling each clip on the Paladin and tracking the blade tip
+    // (mixamorig:Sword_joint + HitCalculator's tipLocal) in the player's
+    // local space during its fastest part:
+    //   slash (3): tip moves left to right and rises   -> Left
+    //   slash:     tip moves right to left and falls   -> Right
+    //   slash (4): tip falls straight down, x ~ 0       -> Top
+    // (slash (5) is the same swing as slash, so it was dropped; the heavy
+    // attack's clip swings from the left.)
+    // Event times are fractions of the clip: ActiveStart, ActiveEnd,
+    // AttackEnd. ActiveStart/ActiveEnd bracket the 2% steps where the tip
+    // moves faster than ~15 m/s (clip played at 1x); AttackEnd is where the
+    // swing has settled, chosen by eye (about 0.70).
+    private static readonly (string state, string path, float start, float end, float done)[] LightAttacks =
     {
-        (Anim + "sword and shield slash.fbx",     0.35f, 0.48f, 0.70f),
-        (Anim + "sword and shield slash (5).fbx", 0.35f, 0.50f, 0.70f),
-        (Anim + "sword and shield slash (3).fbx", 0.43f, 0.54f, 0.72f),
+        ("Attack_Light_Left",  Anim + "sword and shield slash (3).fbx", 0.43f, 0.54f, 0.72f),
+        ("Attack_Light_Right", Anim + "sword and shield slash.fbx",     0.35f, 0.48f, 0.70f),
+        ("Attack_Light_Top",   Anim + "sword and shield slash (4).fbx", 0.53f, 0.60f, 0.72f),
     };
     private const float LightAttackSpeed = 1.5f;   // playback speed of the light swing states
     private const float HeavyAttackSpeed = 1.2f;   // the heavy swing plays slower than before (1.5)
@@ -101,7 +111,7 @@ public static class AnimationVarietySetup
         EditorUtility.SetDirty(controller);
         AssetDatabase.SaveAssets();
         Undo.ClearUndo(controller);
-        Debug.Log("Animation variety set up (see any warnings above): idles, three light swings + heavy (hold attack), hit and block reactions. " +
+        Debug.Log("Animation variety set up (see any warnings above): idles, light swings Left / Right / Top + heavy (hold attack), hit and block reactions. " +
                   "(Asset changes are saved to disk and can't be undone with Ctrl+Z.)");
     }
 
@@ -166,9 +176,6 @@ public static class AnimationVarietySetup
 
         for (int i = 0; i < LightAttacks.Length; i++)
         {
-            if (FindState(sm, $"Attack_Light_{i + 1}") != null)
-                continue;   // already added on an earlier run
-
             AnimationClip clip = LoadClip(LightAttacks[i].path);
             if (clip == null)
             {
@@ -176,7 +183,21 @@ public static class AnimationVarietySetup
                 continue;
             }
 
-            AnimatorState state = sm.AddState($"Attack_Light_{i + 1}", StatePosition(sm, heavy) + new Vector3(220f, (i - 1) * 60f, 0f));
+            // An earlier version numbered the swings (Attack_Light_1..3, a
+            // chain); the state for AttackIndex i is renamed and re-pointed
+            // at its direction's clip, keeping its transitions.
+            AnimatorState existing = FindState(sm, LightAttacks[i].state) ?? FindState(sm, $"Attack_Light_{i + 1}");
+            if (existing != null)
+            {
+                existing.name = LightAttacks[i].state;
+                existing.motion = clip;
+                foreach (AnimatorStateTransition t in existing.transitions)
+                    if (t.destinationState == locomotion)
+                        t.exitTime = LightAttacks[i].done;
+                continue;
+            }
+
+            AnimatorState state = sm.AddState(LightAttacks[i].state, StatePosition(sm, heavy) + new Vector3(220f, (i - 1) * 60f, 0f));
             state.motion = clip;
             state.tag = "Attack";
             state.speed = LightAttackSpeed;

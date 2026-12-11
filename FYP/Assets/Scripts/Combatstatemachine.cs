@@ -8,23 +8,26 @@ public enum CombatState
     Windup,     // attack started, blade not dangerous yet
     Active,     // blade can hit (hit maths runs only in this state)
     Recovery,   // swing finished, fighter is vulnerable
-    Stunned     // just got hit: flinching, can't act
+    Stunned,    // just got hit: flinching, can't act
+    Staggered   // poise broken (GDD section 4): can't act or block, takes bonus damage
 }
 
 /// <summary>
-/// Minimal combat state machine for Blade & Reflex.
+/// Combat state machine for Blade & Reflex.
 /// Attacks (left mouse button, gamepad: West / Square / X):
-///   Tap  -> light attack, decided when the button is released. Light
-///           attacks chain: each one started within chainWindow seconds of
-///           the previous one ending plays the next swing (1 -> 2 -> 3 -> 1),
-///           otherwise it starts again at swing 1. (Later the guard direction
-///           will choose the swing instead; GDD section 3.)
-///   Hold -> heavy attack once held for heavyHoldTime: slower, more damage.
-/// The Animator gets the swing number in "AttackIndex" and the trigger
-/// "AttackLight" or "AttackHeavy".
-/// Hold right mouse button (gamepad: left bumper) to block. You can't attack
-/// while blocking, and rolling (PlayerController) drops the block. Three Animation Events on
-/// every attack clip move the state forward:
+///   Tap  -> light attack, decided when the button is released. The guard
+///           direction (PlayerController.Guard, chosen while locked
+///           on; GDD section 3) picks the swing: the Animator gets it in
+///           "AttackIndex" (0 Left, 1 Right, 2 Top) with the "AttackLight" trigger.
+///   Hold -> heavy attack once held for heavyHoldTime: slower, more damage and
+///           poise damage ("AttackHeavy"; one animation for every direction).
+/// Every attack comes from the guard direction at the moment it starts, and
+/// costs stamina (StaminaComponent, if present): refused only when stamina
+/// is empty.
+/// Hold right mouse button (gamepad: left bumper) to block in the guard
+/// direction. You can't attack while blocking, and rolling (PlayerController)
+/// drops the block. Health decides what a block stops (DefenceRules).
+/// Three Animation Events on every attack clip move the state forward:
 ///     ActiveStart  ->  Active
 ///     ActiveEnd    ->  Recovery
 ///     AttackEnd    ->  Idle
@@ -38,26 +41,33 @@ public enum CombatState
 ///   Blocked -> a block reaction plays (random, "BlockHitVariant") and you
 ///              slide back a little; you keep your guard.
 ///   Dodged  -> nothing.
+/// Poise broken (PoiseComponent) -> Staggered until the stagger ends: like a
+/// stun but longer, and set by PoiseComponent rather than stunTime.
 ///
 /// Hits: while the state is Active, HitCalculator (same object) sweeps the
 /// blade against every HitBody's capsules. When it reports a target, that
-/// target's Health takes attackDamage (light) or heavyDamage (heavy). Each
-/// target can be hit once per swing.
+/// target's Health resolves the attack. Each target can be hit once per swing.
 /// </summary>
-public class CombatStateMachine : MonoBehaviour
+public class CombatStateMachine : MonoBehaviour, IGuard
 {
     [Header("References (auto-filled if left empty)")]
     [SerializeField] private Animator animator;
 
-    [Header("Light attacks (tap)")]
-    [Tooltip("Damage dealt when a light attack's blade touches a target (before its block or dodge is applied).")]
+    [Header("Light attack (tap)")]
+    [Tooltip("Damage dealt when a light attack's blade touches a target (before its guard or dodge is applied).")]
     [SerializeField] private float attackDamage = 20f;
-    [Tooltip("Seconds after an attack ends in which the next light attack continues the chain (swing 1 -> 2 -> 3).")]
-    [SerializeField] private float chainWindow = 0.6f;
+    [Tooltip("Poise damage dealt by a light attack that lands.")]
+    [SerializeField] private float lightPoiseDamage = 15f;
+    [Tooltip("Stamina a light attack costs (GDD frame data: 15).")]
+    [SerializeField] private float lightStaminaCost = 15f;
 
     [Header("Heavy attack (hold)")]
     [Tooltip("Damage dealt when the heavy attack's blade touches a target.")]
     [SerializeField] private float heavyDamage = 35f;
+    [Tooltip("Poise damage dealt by a heavy attack that lands (blocked: a share of it, see DefenceRules).")]
+    [SerializeField] private float heavyPoiseDamage = 40f;
+    [Tooltip("Stamina a heavy attack costs (GDD frame data: 30).")]
+    [SerializeField] private float heavyStaminaCost = 30f;
     [Tooltip("Seconds the attack button must be held for a heavy attack. A shorter press is a light attack.")]
     [SerializeField] private float heavyHoldTime = 0.25f;
 
@@ -84,9 +94,6 @@ public class CombatStateMachine : MonoBehaviour
     [Header("Debug")]
     [SerializeField] private bool logStateChanges = true;
 
-    /// <summary>Light swings in the chain (Animator states Attack_Light_1..3; must match AnimationVarietySetup.LightAttacks).</summary>
-    public const int LightAttackCount = 3;
-
     private static readonly int AttackLightHash = Animator.StringToHash("AttackLight");
     private static readonly int AttackHeavyHash = Animator.StringToHash("AttackHeavy");
     private static readonly int AttackIndexHash = Animator.StringToHash("AttackIndex");
@@ -96,12 +103,12 @@ public class CombatStateMachine : MonoBehaviour
     private static readonly int HitVariantHash = Animator.StringToHash("HitVariant");
     private static readonly int BlockHitVariantHash = Animator.StringToHash("BlockHitVariant");
 
-    private int nextLightIndex;
-    private float lastAttackEndTime = float.NegativeInfinity;
     private bool attackPressPending;
     private float attackPressStart;
 
     private Health health;
+    private StaminaComponent stamina;
+    private PoiseComponent poise;
     private CharacterController characterController;
     private Vector3 knockbackVelocity;
     private float knockbackTimer;
@@ -122,11 +129,14 @@ public class CombatStateMachine : MonoBehaviour
     /// <summary>True while the guard is up.</summary>
     public bool IsBlocking { get; private set; }
 
+    /// <summary>The guard direction, chosen by PlayerController (Top if there is none).</summary>
+    public GuardDirection Guard => mover != null ? mover.Guard : GuardDirection.Top;
+
     /// <summary>True if the current (or last) attack is the heavy one.</summary>
     public bool IsHeavyAttack { get; private set; }
 
-    /// <summary>Which light swing (0-2) the current (or last) light attack is.</summary>
-    public int CurrentLightIndex { get; private set; }
+    /// <summary>The direction the current (or last) attack comes from.</summary>
+    public GuardDirection AttackDirection { get; private set; } = GuardDirection.Top;
 
     public event Action<CombatState> StateChanged;
 
@@ -137,10 +147,18 @@ public class CombatStateMachine : MonoBehaviour
 
         mover = GetComponent<PlayerController>();
         characterController = GetComponent<CharacterController>();
+        stamina = GetComponent<StaminaComponent>();
 
         health = GetComponent<Health>();
         if (health != null)
             health.HitReceived += OnHitReceived;
+
+        poise = GetComponent<PoiseComponent>();
+        if (poise != null)
+        {
+            poise.StaggerStarted += OnStaggerStarted;
+            poise.StaggerEnded += OnStaggerEnded;
+        }
 
         hitCalculator = GetComponent<HitCalculator>();
         if (hitCalculator != null)
@@ -153,6 +171,11 @@ public class CombatStateMachine : MonoBehaviour
     {
         if (health != null)
             health.HitReceived -= OnHitReceived;
+        if (poise != null)
+        {
+            poise.StaggerStarted -= OnStaggerStarted;
+            poise.StaggerEnded -= OnStaggerEnded;
+        }
         if (hitCalculator != null)
             hitCalculator.TargetHit -= OnBladeHit;
     }
@@ -170,30 +193,29 @@ public class CombatStateMachine : MonoBehaviour
             return;
         }
 
-        // A press made while blocking, rolling, swinging or stunned doesn't carry over.
+        // A press made while blocking, rolling, swinging, stunned or staggered doesn't carry over.
         attackPressPending = false;
 
-        if (State != CombatState.Idle)
+        if (State == CombatState.Idle || State == CombatState.Staggered)
+            return;   // a stagger is ended by PoiseComponent
+
+        timeInState += Time.deltaTime;
+
+        if (State == CombatState.Stunned)
         {
-            timeInState += Time.deltaTime;
-
-            if (State == CombatState.Stunned)
+            if (timeInState >= stunTime)
             {
-                if (timeInState >= stunTime)
-                {
-                    animator.ResetTrigger(HitHash);
-                    SetState(CombatState.Idle);
-                }
-                return;   // the fail-safe below is only for attacks
-            }
-
-            if (timeInState > failSafeSeconds)
-            {
-                Debug.LogWarning($"CombatStateMachine: stuck in {State} for {failSafeSeconds}s. " +
-                                 "Check the Animation Events on the attack clip. Forcing Idle.");
-                nextLightIndex = 0;   // a broken swing restarts the chain
+                animator.ResetTrigger(HitHash);
                 SetState(CombatState.Idle);
             }
+            return;   // the fail-safe below is only for attacks
+        }
+
+        if (timeInState > failSafeSeconds)
+        {
+            Debug.LogWarning($"CombatStateMachine: stuck in {State} for {failSafeSeconds}s. " +
+                             "Check the Animation Events on the attack clip. Forcing Idle.");
+            SetState(CombatState.Idle);
         }
     }
 
@@ -212,7 +234,7 @@ public class CombatStateMachine : MonoBehaviour
         if (animator != null)
             animator.SetBool(BlockingHash, blocking);
         if (logStateChanges)
-            Debug.Log($"[Combat] {name} block {(blocking ? "up" : "down")}");
+            Debug.Log($"[Combat] {name} block {(blocking ? $"up ({Guard})" : "down")}");
     }
 
     // Tap = light attack (on release), hold = heavy attack (once held long enough).
@@ -248,37 +270,43 @@ public class CombatStateMachine : MonoBehaviour
     }
 
     /// <summary>
-    /// Start the next light swing in the chain (or swing 1 if the chain has
-    /// lapsed). Returns false if the fighter can't attack right now.
+    /// Start a light attack from the current guard direction. Returns false
+    /// if the fighter can't attack right now (busy, blocking or out of stamina).
     /// </summary>
     public bool TryLightAttack()
     {
-        if (State != CombatState.Idle || IsBlocking)
+        if (!CanStartAttack(lightStaminaCost, "light attack"))
             return false;
 
-        int index = Time.time - lastAttackEndTime <= chainWindow ? nextLightIndex : 0;
-        nextLightIndex = (index + 1) % LightAttackCount;
-        CurrentLightIndex = index;
         IsHeavyAttack = false;
+        AttackDirection = Guard;
 
         SetState(CombatState.Windup);
-        animator.SetInteger(AttackIndexHash, index);
+        animator.SetInteger(AttackIndexHash, (int)AttackDirection);
         animator.SetTrigger(AttackLightHash);
         return true;
     }
 
-    /// <summary>Start a heavy attack. Returns false if the fighter can't attack right now.</summary>
+    /// <summary>Start a heavy attack from the current guard direction. Returns false if the fighter can't attack right now.</summary>
     public bool TryHeavyAttack()
     {
-        if (State != CombatState.Idle || IsBlocking)
+        if (!CanStartAttack(heavyStaminaCost, "heavy attack"))
             return false;
 
-        nextLightIndex = 0;   // a heavy attack ends the light chain
         IsHeavyAttack = true;
+        AttackDirection = Guard;
 
         SetState(CombatState.Windup);
         animator.SetTrigger(AttackHeavyHash);
         return true;
+    }
+
+    // Checks the state, then pays the stamina (nothing is spent if refused).
+    private bool CanStartAttack(float cost, string what)
+    {
+        if (State != CombatState.Idle || IsBlocking)
+            return false;
+        return stamina == null || stamina.TrySpend(cost, what);
     }
 
     // ---- Getting hit ----
@@ -287,13 +315,14 @@ public class CombatStateMachine : MonoBehaviour
     {
         if (result == HitResult.Hit)
         {
-            // Cancel whatever we were doing and flinch (one of the hit reactions).
-            animator.ResetTrigger(AttackLightHash);
-            animator.ResetTrigger(AttackHeavyHash);
-            nextLightIndex = 0;   // being hit breaks the light chain
-            animator.SetFloat(HitVariantHash, UnityEngine.Random.Range(0, Mathf.Max(1, hitVariants)));
-            animator.SetTrigger(HitHash);
-            SetState(CombatState.Stunned);
+            // A hit that broke poise has already started the stagger
+            // (Health applies poise first); don't shorten it to a stun.
+            if (State != CombatState.Staggered)
+            {
+                CancelAttack();
+                SetState(CombatState.Stunned);
+            }
+            PlayHitReaction();
             StartKnockback(attacker, knockbackDistance);
         }
         else if (result == HitResult.Blocked)
@@ -302,6 +331,34 @@ public class CombatStateMachine : MonoBehaviour
             animator.SetTrigger(BlockHitHash);
             StartKnockback(attacker, blockKnockbackDistance);
         }
+    }
+
+    private void OnStaggerStarted()
+    {
+        CancelAttack();
+        PlayHitReaction();   // placeholder: there is no stumble clip yet
+        SetState(CombatState.Staggered);
+    }
+
+    private void OnStaggerEnded()
+    {
+        if (State != CombatState.Staggered)
+            return;
+        animator.ResetTrigger(HitHash);
+        SetState(CombatState.Idle);
+    }
+
+    // Drop any queued attack trigger so it can't fire after the stun.
+    private void CancelAttack()
+    {
+        animator.ResetTrigger(AttackLightHash);
+        animator.ResetTrigger(AttackHeavyHash);
+    }
+
+    private void PlayHitReaction()
+    {
+        animator.SetFloat(HitVariantHash, UnityEngine.Random.Range(0, Mathf.Max(1, hitVariants)));
+        animator.SetTrigger(HitHash);
     }
 
     private void StartKnockback(Transform attacker, float distance)
@@ -331,13 +388,17 @@ public class CombatStateMachine : MonoBehaviour
     // ---- Dealing hits ----
 
     // HitCalculator found a target this swing (once per target per swing).
-    // Every attack rule goes through here, so this is where directional
-    // blocks, parries, poise damage and body-part multipliers will read
-    // 'hit' (which part, where on the blade, when in the frame).
+    // Every attack rule goes through here; the target's Health resolves the
+    // guard, stamina and poise (DefenceRules). Parries and body-part
+    // multipliers will read 'hit' (which part, where on the blade, when).
     private void OnBladeHit(HitBody target, BladeHit hit)
     {
-        if (target.Health != null)
-            target.Health.TakeHit(IsHeavyAttack ? heavyDamage : attackDamage, transform);
+        if (target.Health == null)
+            return;
+        var attack = IsHeavyAttack
+            ? new AttackInfo(heavyDamage, heavyPoiseDamage, AttackDirection, true)
+            : new AttackInfo(attackDamage, lightPoiseDamage, AttackDirection, false);
+        target.Health.TakeHit(attack, transform);
     }
 
     // ---- Animation Event receivers (names must match the events exactly) ----
@@ -356,13 +417,10 @@ public class CombatStateMachine : MonoBehaviour
 
     public void AttackEnd()
     {
-        // Ignore it while stunned: an attack that was interrupted by a hit can
-        // still fire its last event as it blends out.
+        // Ignore it while stunned or staggered: an attack that was interrupted
+        // can still fire its last event as it blends out.
         if (State == CombatState.Windup || State == CombatState.Active || State == CombatState.Recovery)
-        {
-            lastAttackEndTime = Time.time;   // the next light attack may continue the chain
             SetState(CombatState.Idle);
-        }
     }
 
     private void SetState(CombatState next)
@@ -371,7 +429,12 @@ public class CombatStateMachine : MonoBehaviour
         timeInState = 0f;
 
         if (logStateChanges)
-            Debug.Log($"[Combat] {name} -> {next}");
+        {
+            string detail = next == CombatState.Windup
+                ? $" ({AttackDirection} {(IsHeavyAttack ? "heavy" : "light")})"
+                : "";
+            Debug.Log($"[Combat] {name} -> {next}{detail}");
+        }
 
         StateChanged?.Invoke(next);
     }

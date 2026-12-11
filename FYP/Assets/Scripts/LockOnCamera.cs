@@ -19,7 +19,7 @@ using UnityEngine.Serialization;
 /// obstacle avoidance; this is camera placement, not combat).
 ///
 /// Camera turn and tilt are read here; movement and lock-on are read by
-/// PlayerController. The lock-on reticle is drawn by LockOnReticle.
+/// PlayerController. The lock-on reticle is drawn by CombatHud.
 ///
 /// Build the rig with Tools > Blade and Reflex > Set Up Lock-On.
 /// </summary>

@@ -16,8 +16,9 @@ using UnityEngine;
 ///    them (use version control).
 /// 2. Camera: puts a Cinemachine Brain on the Main Camera (removing any
 ///    missing-script leftovers, e.g. the old ThirdPersonCamera), and builds a
-///    "Camera Rig" with a LockOnCamera, a LockOnReticle, a pivot, a free
-///    camera and a lock-on camera. This part can be undone.
+///    "Camera Rig" with a LockOnCamera, a pivot, a free camera and a lock-on
+///    camera. This part can be undone. (The lock-on reticle is part of the
+///    HUD: Tools > Blade and Reflex > Set Up HUD.)
 ///
 /// The clip speeds below are the single source for the blend tree; the
 /// PlayerController tooltips and CLAUDE.md quote them.
@@ -214,12 +215,7 @@ public static class LockOnSetup
     {
         LockOnCamera existing = Object.FindAnyObjectByType<LockOnCamera>(FindObjectsInactive.Include);
         if (existing != null)
-        {
-            // Rig already built; just make sure it has the reticle.
-            if (existing.GetComponent<LockOnReticle>() == null)
-                AddReticle(existing.gameObject, player, undoable: true);
-            return;
-        }
+            return;   // rig already built
 
         Camera mainCamera = Camera.main;
         if (mainCamera == null)
@@ -266,7 +262,6 @@ public static class LockOnSetup
         CinemachineCamera locked = CreateCamera("Lock-On Camera", rig.transform, pivot, mainCamera,
                                                 shoulder: new Vector3(0.6f, 0.2f, 0f), distance: 4.5f,
                                                 LockOnCamera.InactivePriority, player.tag);
-        AddReticle(rig, player, undoable: false);   // the rig itself is already undoable
 
         LockOnCamera lockOn = rig.AddComponent<LockOnCamera>();
         var so = new SerializedObject(lockOn);
@@ -274,14 +269,6 @@ public static class LockOnSetup
         so.FindProperty("pivot").objectReferenceValue = pivot;
         so.FindProperty("freeCamera").objectReferenceValue = free;
         so.FindProperty("lockOnCamera").objectReferenceValue = locked;
-        so.ApplyModifiedPropertiesWithoutUndo();
-    }
-
-    private static void AddReticle(GameObject host, PlayerController player, bool undoable)
-    {
-        LockOnReticle reticle = undoable ? Undo.AddComponent<LockOnReticle>(host) : host.AddComponent<LockOnReticle>();
-        var so = new SerializedObject(reticle);
-        so.FindProperty("player").objectReferenceValue = player;
         so.ApplyModifiedPropertiesWithoutUndo();
     }
 

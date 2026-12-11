@@ -224,6 +224,63 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 217113057}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!1 &270006138
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 270006140}
+  - component: {fileID: 270006139}
+  m_Layer: 0
+  m_Name: Combat HUD
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &270006139
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 270006138}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ece8dc6e094b64147a7e5d870a4d8677, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CombatHud
+  player: {fileID: 1646528641}
+  showEnemyRange: 8
+  guardMarkRadius: 46
+  healthColour: {r: 0.8, g: 0.15, b: 0.15, a: 1}
+  staminaColour: {r: 0.25, g: 0.8, b: 0.35, a: 1}
+  staminaEmptyColour: {r: 1, g: 0.1, b: 0.1, a: 1}
+  poiseColour: {r: 0.95, g: 0.85, b: 0.4, a: 1}
+  staggerFlashColour: {r: 1, g: 1, b: 1, a: 1}
+  reticleColour: {r: 1, g: 0.85, b: 0.3, a: 0.9}
+  guardIdleColour: {r: 1, g: 1, b: 1, a: 0.25}
+  guardActiveColour: {r: 1, g: 1, b: 1, a: 1}
+  incomingColour: {r: 1, g: 0.8, b: 0.1, a: 1}
+  enemyGuardColour: {r: 1, g: 0.25, b: 0.2, a: 1}
+--- !u!4 &270006140
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 270006138}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &330585543
 GameObject:
   m_ObjectHideFlags: 0
@@ -858,6 +915,8 @@ GameObject:
   - component: {fileID: 1263763324}
   - component: {fileID: 1263763323}
   - component: {fileID: 1263763326}
+  - component: {fileID: 1263763328}
+  - component: {fileID: 1263763327}
   m_Layer: 0
   m_Name: Training Dummy
   m_TagString: Untagged
@@ -881,9 +940,13 @@ MonoBehaviour:
   timeBetweenAttacks: 2.5
   windUpTime: 0.7
   attackDamage: 15
+  attackPoiseDamage: 20
+  attackStaminaCost: 15
   attackRange: 2.5
   attackArc: 120
   noticeRange: 6
+  guards: 1
+  guardChangeInterval: {x: 2, y: 4}
   facePlayer: 1
   turnSpeed: 180
   idleColour: {r: 0.55, g: 0.45, b: 0.35, a: 1}
@@ -892,6 +955,11 @@ MonoBehaviour:
   blockedColour: {r: 0.3, g: 0.6, b: 1, a: 1}
   dodgedColour: {r: 1, g: 1, b: 1, a: 1}
   hurtColour: {r: 1, g: 0.5, b: 0.5, a: 1}
+  staggeredColour: {r: 0.6, g: 0.3, b: 0.9, a: 1}
+  guardMarkerColour: {r: 0.3, g: 0.6, b: 1, a: 1}
+  sideMarker: {x: 0.65, y: 1.3, z: 0.25}
+  topMarker: {x: 0, y: 2.25, z: 0.25}
+  markerSize: 0.22
 --- !u!114 &1263763324
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -904,14 +972,18 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6d4fffb5f49c6e74d8b30b0174067682, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Health
+  displayName: Dummy
   maxHealth: 100
   refillAfterDeath: 2
-  blockedDamageShare: 0
   blockArc: 120
-  showBar: 1
-  barInCorner: 0
-  barLabel: Dummy
-  barHeightAboveFeet: 2.3
+  rules:
+    blockBaseCost: 10
+    blockCostPerDamage: 0.5
+    blockedDamageShare: 0
+    blockedHeavyPoiseShare: 0.5
+    wrongGuardDamageShare: 0.75
+    wrongGuardCostMultiplier: 1.5
+    staggerDamageMultiplier: 1.5
 --- !u!4 &1263763325
 Transform:
   m_ObjectHideFlags: 0
@@ -952,6 +1024,39 @@ MonoBehaviour:
     start: {x: 0.35, y: 1.3, z: 0.175}
     end: {x: 0.35, y: 1.3, z: 0.925}
     radius: 0.075
+--- !u!114 &1263763327
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1263763322}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bbc6f57eb9dbf2844b0ea176d7cccc51, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PoiseComponent
+  maxPoise: 100
+  regenRate: 10
+  regenDelay: 3
+  staggerDuration: 1.5
+  logChanges: 1
+--- !u!114 &1263763328
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1263763322}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d9eaa77ee7bd1444c9693fd4a38fe0eb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::StaminaComponent
+  maxStamina: 100
+  regenRate: 25
+  regenDelay: 0.8
+  logChanges: 1
 --- !u!4 &1284121795 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -3432401550182100168, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
@@ -972,7 +1077,6 @@ GameObject:
   m_Component:
   - component: {fileID: 1561456868}
   - component: {fileID: 1561456867}
-  - component: {fileID: 1561456869}
   m_Layer: 0
   m_Name: Camera Rig
   m_TagString: Untagged
@@ -1025,21 +1129,6 @@ Transform:
   - {fileID: 1177767487}
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &1561456869
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1561456866}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 4563295b1d3ac8d4e9fb88e3b71217fc, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::LockOnReticle
-  player: {fileID: 1646528641}
-  size: 10
-  colour: {r: 1, g: 0.85, b: 0.3, a: 0.9}
 --- !u!4 &1582237295 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -6874584590210671055, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
@@ -1245,6 +1334,12 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1646528647}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1646528650}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1646528649}
   m_SourcePrefab: {fileID: 100100000, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
 --- !u!1 &1646528639 stripped
 GameObject:
@@ -1265,8 +1360,11 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CombatStateMachine
   animator: {fileID: 0}
   attackDamage: 20
-  chainWindow: 0.6
+  lightPoiseDamage: 15
+  lightStaminaCost: 15
   heavyDamage: 35
+  heavyPoiseDamage: 40
+  heavyStaminaCost: 30
   heavyHoldTime: 0.25
   hitVariants: 2
   blockHitVariants: 2
@@ -1408,6 +1506,11 @@ MonoBehaviour:
     m_PostInfinity: 2
     m_RotationOrder: 4
   rollFailSafeSeconds: 3
+  rollStaminaCost: 20
+  startGuard: 2
+  mouseFlickDistance: 40
+  mouseFlickTime: 0.15
+  stickGuardThreshold: 0.6
   freeTurnSpeed: 720
   lockCursor: 1
   lockOnRange: 15
@@ -1459,14 +1562,18 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6d4fffb5f49c6e74d8b30b0174067682, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Health
+  displayName: Player
   maxHealth: 100
   refillAfterDeath: 2
-  blockedDamageShare: 0
   blockArc: 120
-  showBar: 1
-  barInCorner: 1
-  barLabel: Player
-  barHeightAboveFeet: 2.3
+  rules:
+    blockBaseCost: 10
+    blockCostPerDamage: 0.5
+    blockedDamageShare: 0
+    blockedHeavyPoiseShare: 0.5
+    wrongGuardDamageShare: 0.75
+    wrongGuardCostMultiplier: 1.5
+    staggerDamageMultiplier: 1.5
 --- !u!114 &1646528647
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1573,6 +1680,39 @@ MonoBehaviour:
     start: {x: 0, y: 0, z: 0}
     end: {x: -0.000000010244548, y: 0.16700017, z: -0.00000016391277}
     radius: 0.05
+--- !u!114 &1646528649
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1646528639}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bbc6f57eb9dbf2844b0ea176d7cccc51, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PoiseComponent
+  maxPoise: 100
+  regenRate: 10
+  regenDelay: 3
+  staggerDuration: 1.5
+  logChanges: 1
+--- !u!114 &1646528650
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1646528639}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d9eaa77ee7bd1444c9693fd4a38fe0eb, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::StaminaComponent
+  maxStamina: 100
+  regenRate: 25
+  regenDelay: 0.8
+  logChanges: 1
 --- !u!4 &1902762263 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 5465940246521907071, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
@@ -1706,3 +1846,4 @@ SceneRoots:
   - {fileID: 1646528638}
   - {fileID: 1263763325}
   - {fileID: 1561456868}
+  - {fileID: 270006140}

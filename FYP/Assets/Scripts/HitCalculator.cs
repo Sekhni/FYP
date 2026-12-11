@@ -130,7 +130,7 @@ public class HitCalculator : MonoBehaviour
         }
         else
         {
-            // Stunned, or the fail-safe forcing Idle: the swing is cut off now.
+            // Stunned, Staggered, or the fail-safe forcing Idle: the swing is cut off now.
             swingStarting = swingActive = swingFinishing = false;
         }
     }

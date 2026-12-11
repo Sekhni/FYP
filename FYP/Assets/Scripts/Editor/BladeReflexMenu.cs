@@ -3,11 +3,18 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// <summary>
-/// Adds two items to the Unity menu under "Tools > Blade and Reflex":
+/// Adds four items to the Unity menu under "Tools > Blade and Reflex":
 ///
 /// "Add Training Dummy" builds a dummy 3 m in front of the Player and makes
-/// sure the Player has a Health component (with its bar in the top-left
-/// corner). The dummy gets a HitBody so the blade can hit it.
+/// sure the Player has a Health component. The dummy gets a HitBody so the
+/// blade can hit it, and stamina and poise.
+///
+/// "Set Up HUD" adds a "Combat HUD" object with a CombatHud (the health,
+/// stamina and poise bars, the lock-on reticle and the guard indicator).
+///
+/// "Set Up Stamina and Poise" gives the Player and every Training Dummy a
+/// StaminaComponent and a PoiseComponent if they lack one (GDD section 4).
+/// Safe to run again.
 ///
 /// "Set Up Hit Detection" gives the Player a HitBody (filled from its
 /// humanoid rig) and a HitCalculator reading the blade from the sword bone,
@@ -30,8 +37,7 @@ public static class BladeReflexMenu
         {
             Health ph = Undo.AddComponent<Health>(player.gameObject);
             SerializedObject so = new SerializedObject(ph);
-            so.FindProperty("barInCorner").boolValue = true;
-            so.FindProperty("barLabel").stringValue = "Player";
+            so.FindProperty("displayName").stringValue = "Player";
             so.ApplyModifiedProperties();
         }
 
@@ -66,9 +72,11 @@ public static class BladeReflexMenu
 
         Health health = root.AddComponent<Health>();
         SerializedObject hs = new SerializedObject(health);
-        hs.FindProperty("barLabel").stringValue = "Dummy";
+        hs.FindProperty("displayName").stringValue = "Dummy";
         hs.ApplyModifiedProperties();
 
+        root.AddComponent<StaminaComponent>();
+        root.AddComponent<PoiseComponent>();
         root.AddComponent<TrainingDummy>();
         AddDummyHitBody(root, false);
 
@@ -137,6 +145,68 @@ public static class BladeReflexMenu
         EditorSceneManager.MarkSceneDirty(go.scene);
         Undo.CollapseUndoOperations(undoGroup);
         Debug.Log("Hit detection set up. Save the scene to keep it.");
+    }
+
+    [MenuItem("Tools/Blade and Reflex/Set Up Stamina and Poise")]
+    private static void SetUpStaminaAndPoise()
+    {
+        Undo.IncrementCurrentGroup();
+        Undo.SetCurrentGroupName("Set Up Stamina and Poise");
+        int undoGroup = Undo.GetCurrentGroup();
+
+        int count = 0;
+        PlayerController player = Object.FindAnyObjectByType<PlayerController>();
+        if (player != null)
+            count += AddStaminaAndPoise(player.gameObject);
+        else
+            Debug.LogWarning("Set Up Stamina and Poise: no PlayerController found in the scene.");
+        foreach (TrainingDummy dummy in Object.FindObjectsByType<TrainingDummy>(FindObjectsInactive.Include))
+            count += AddStaminaAndPoise(dummy.gameObject);
+
+        Undo.CollapseUndoOperations(undoGroup);
+        Debug.Log($"Stamina and poise set up ({count} component(s) added). Save the scene to keep it.");
+    }
+
+    [MenuItem("Tools/Blade and Reflex/Set Up HUD")]
+    private static void SetUpHud()
+    {
+        if (Object.FindAnyObjectByType<CombatHud>(FindObjectsInactive.Include) != null)
+        {
+            Debug.Log("Set Up HUD: the scene already has a Combat HUD.");
+            return;
+        }
+
+        var go = new GameObject("Combat HUD");
+        Undo.RegisterCreatedObjectUndo(go, "Set Up HUD");
+        CombatHud hud = go.AddComponent<CombatHud>();
+        PlayerController player = Object.FindAnyObjectByType<PlayerController>();
+        if (player != null)
+        {
+            var so = new SerializedObject(hud);
+            so.FindProperty("player").objectReferenceValue = player;
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+        EditorSceneManager.MarkSceneDirty(go.scene);
+        Debug.Log("Combat HUD added. Save the scene to keep it.");
+    }
+
+    // Adds whichever of StaminaComponent / PoiseComponent is missing; returns how many were added.
+    private static int AddStaminaAndPoise(GameObject go)
+    {
+        int added = 0;
+        if (go.GetComponent<StaminaComponent>() == null)
+        {
+            Undo.AddComponent<StaminaComponent>(go);
+            added++;
+        }
+        if (go.GetComponent<PoiseComponent>() == null)
+        {
+            Undo.AddComponent<PoiseComponent>(go);
+            added++;
+        }
+        if (added > 0)
+            EditorSceneManager.MarkSceneDirty(go.scene);
+        return added;
     }
 
     // Capsules matching the dummy's primitive body and arm (positions in the root's space).

@@ -76,7 +76,7 @@ AnimatorState:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_Name: Attack_Light_3
+  m_Name: Attack_Light_Top
   m_Speed: 1.5
   m_CycleOffset: 0
   m_Transitions:
@@ -90,7 +90,7 @@ AnimatorState:
   m_MirrorParameterActive: 0
   m_CycleOffsetParameterActive: 0
   m_TimeParameterActive: 0
-  m_Motion: {fileID: -203655887218126122, guid: 69fe40cb067a9eb4a92f7ff3749d2ca7, type: 3}
+  m_Motion: {fileID: -203655887218126122, guid: 87e0fa45723599240ba5a03e82a61b0f, type: 3}
   m_Tag: Attack
   m_SpeedParameter: 
   m_MirrorParameter: 
@@ -850,7 +850,7 @@ AnimatorState:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_Name: Attack_Light_1
+  m_Name: Attack_Light_Left
   m_Speed: 1.5
   m_CycleOffset: 0
   m_Transitions:
@@ -864,7 +864,7 @@ AnimatorState:
   m_MirrorParameterActive: 0
   m_CycleOffsetParameterActive: 0
   m_TimeParameterActive: 0
-  m_Motion: {fileID: -203655887218126122, guid: 7460754a67a3117488fad4babead1775, type: 3}
+  m_Motion: {fileID: -203655887218126122, guid: 69fe40cb067a9eb4a92f7ff3749d2ca7, type: 3}
   m_Tag: Attack
   m_SpeedParameter: 
   m_MirrorParameter: 
@@ -886,7 +886,7 @@ AnimatorStateTransition:
   serializedVersion: 3
   m_TransitionDuration: 0.2
   m_TransitionOffset: 0
-  m_ExitTime: 0.7
+  m_ExitTime: 0.72
   m_HasExitTime: 1
   m_HasFixedDuration: 1
   m_InterruptionSource: 0
@@ -1067,7 +1067,7 @@ AnimatorState:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_Name: Attack_Light_2
+  m_Name: Attack_Light_Right
   m_Speed: 1.5
   m_CycleOffset: 0
   m_Transitions:
@@ -1081,7 +1081,7 @@ AnimatorState:
   m_MirrorParameterActive: 0
   m_CycleOffsetParameterActive: 0
   m_TimeParameterActive: 0
-  m_Motion: {fileID: -203655887218126122, guid: 33feaee736a8c964f9c101d45e6213ed, type: 3}
+  m_Motion: {fileID: -203655887218126122, guid: 7460754a67a3117488fad4babead1775, type: 3}
   m_Tag: Attack
   m_SpeedParameter: 
   m_MirrorParameter: 
