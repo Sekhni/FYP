@@ -81,7 +81,7 @@ Every attack and block uses one of three directions: Left, Right or Top. A block
 
 ### Stamina
 
-Both fighters have 100 stamina. It regenerates at 25 per second after 0.8 seconds without spending. At zero stamina the fighter cannot attack or dodge, and blocks break instantly.
+Both fighters have 100 stamina. It regenerates at 15 per second, only while the fighter is idle or walking (not running, attacking, blocking, rolling, stunned or staggered), and only after 0.8 seconds without spending or acting. At zero stamina the fighter cannot attack or dodge, and blocks break instantly.
 
 ### Poise and stagger
 
@@ -362,6 +362,7 @@ This table records all AI-assisted work so far. It is updated each month, and th
 | 1 | Small fixes | Replaced a Unity function deprecated in Unity 6.6 (`FindFirstObjectByType`) | Asked for the fix | Compiles with no warnings |
 | 2 | Combat rules for guard directions, stamina, poise and stagger (`GuardMath`, `StaminaPool`, `PoisePool`, `DefenceRules`) | Wrote the rules from Section 4 as pure code, with their unit tests; chose the starting values Section 4 leaves open (wrong-direction guard: 75% damage and 1.5 times the block cost; blocked heavy attacks: half their poise damage; staggered fighters take 1.5 times damage; poise regenerates at 10 per second after 3 seconds without poise damage; an action or block is allowed while any stamina is left) | Asked for Month 2 to be built; reviewed and accepted the result | Unit tests pass in Unity (81 in total); separate AI correctness and quality reviews (they found that a wrong-direction guard at zero stamina took less damage than a right-direction one; fixed and tested) |
 | 2 | Guard directions, stamina, poise and HUD in the game (`StaminaComponent`, `PoiseComponent`, `CombatHud`; changes to `CombatStateMachine`, `PlayerController`, `Health`, `TrainingDummy`) | Connected the rules to the player and the training dummy; made the guard direction pick the light swing after measuring which way each spare slash clip swings; gave the dummy a changing guard and directional strikes with markers; built the HUD with Unity UI in place of the earlier debug bars and reticle; added editor menus to set it all up | Asked for Month 2 to be built; reviewed and accepted the result | Compiles with no warnings; unit tests pass; separate AI correctness and quality reviews; play mode checks against the training dummy (see the commit notes) |
+| 2 | Stamina regeneration change (`StaminaPool`, `StaminaComponent`, Section 4) | Changed the rule so stamina only regenerates while idle or walking, with the wait restarting after each action, added unit tests, and connected it to the player and the dummy | Found in play testing that stamina came back too fast and during attacks; set the new rule; chose to lower the rate from 25 to 15 per second | Unit tests pass in Unity |
 | 1 | Project notes, Markdown copy and Section 13 | Wrote the technical notes, the Markdown conversion of this document and a draft of this section | Gave the instructions, reviewed and accepted the text | Checked for accuracy against the code and the rest of this document |
 
 No art, animation or audio in the game is AI-generated. The Paladin character, its textures and its animations come from Mixamo, the training dummy uses Unity's built-in shapes, and the game has no audio yet.

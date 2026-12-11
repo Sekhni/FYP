@@ -27,7 +27,7 @@ using UnityEngine;
 /// Tools > Blade and Reflex > Add Training Dummy.
 /// </summary>
 [RequireComponent(typeof(Health))]
-public class TrainingDummy : MonoBehaviour, IGuard
+public class TrainingDummy : MonoBehaviour, IGuard, IActing
 {
     [Header("Attacking")]
     [SerializeField] private bool attacks = true;
@@ -107,6 +107,13 @@ public class TrainingDummy : MonoBehaviour, IGuard
 
     /// <summary>True while winding up a strike (the HUD shows the incoming direction).</summary>
     public bool IsWindingUp => phase == Phase.WindUp && !health.IsDead;
+
+    /// <summary>
+    /// True while winding up, striking or staggered, so its stamina only comes
+    /// back between swings. Its guard does not count: the dummy holds it the
+    /// whole time it waits, so counting it would stop its stamina for good.
+    /// </summary>
+    public bool IsActing => phase != Phase.Waiting || IsStaggered;
 
     private bool IsStaggered => poise != null && poise.IsStaggered;
 

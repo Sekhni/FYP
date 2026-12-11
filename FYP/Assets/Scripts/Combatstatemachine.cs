@@ -48,7 +48,7 @@ public enum CombatState
 /// blade against every HitBody's capsules. When it reports a target, that
 /// target's Health resolves the attack. Each target can be hit once per swing.
 /// </summary>
-public class CombatStateMachine : MonoBehaviour, IGuard
+public class CombatStateMachine : MonoBehaviour, IGuard, IActing
 {
     [Header("References (auto-filled if left empty)")]
     [SerializeField] private Animator animator;
@@ -128,6 +128,14 @@ public class CombatStateMachine : MonoBehaviour, IGuard
 
     /// <summary>True while the guard is up.</summary>
     public bool IsBlocking { get; private set; }
+
+    /// <summary>
+    /// True while doing anything but standing or walking: attacking, blocking,
+    /// rolling, running, stunned or staggered. Stamina only regenerates while this is
+    /// false (StaminaComponent).
+    /// </summary>
+    public bool IsActing => State != CombatState.Idle || IsBlocking
+                         || (mover != null && (mover.IsDodging || mover.IsRunning));
 
     /// <summary>The guard direction, chosen by PlayerController (Top if there is none).</summary>
     public GuardDirection Guard => mover != null ? mover.Guard : GuardDirection.Top;
