@@ -15,13 +15,16 @@ public enum CombatState
 /// <summary>
 /// Combat state machine for Blade & Reflex.
 /// Attacks (left mouse button, gamepad: West / Square / X):
-///   Tap  -> light attack, decided when the button is released. The guard
-///           direction (PlayerController.Guard, chosen while locked
-///           on; GDD section 3) picks the swing: the Animator gets it in
-///           "AttackIndex" (0 Left, 1 Right, 2 Top) with the "AttackLight" trigger.
+///   Tap  -> light attack, decided when the button is released. Locked on,
+///           the guard direction (PlayerController.Guard; GDD section 3)
+///           picks the swing; not locked on, swings take turns through
+///           freeSwingOrder (Left, Right) so each click shows a new one. The
+///           Animator gets the side in "AttackIndex" (0 Left, 1 Right, 2 Top)
+///           with the "AttackLight" trigger.
 ///   Hold -> heavy attack once held for heavyHoldTime: slower, more damage and
 ///           poise damage ("AttackHeavy"; one animation for every direction).
-/// Every attack comes from the guard direction at the moment it starts, and
+/// Every attack keeps the side it started with (AttackDirection): the light
+/// attack's side above, or the guard direction for a heavy. Each attack
 /// costs stamina (StaminaComponent, if present): refused only when stamina
 /// is empty.
 /// Hold right mouse button (gamepad: left bumper) to block in the guard
@@ -71,6 +74,10 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
     [Tooltip("Seconds the attack button must be held for a heavy attack. A shorter press is a light attack.")]
     [SerializeField] private float heavyHoldTime = 0.25f;
 
+    [Header("Light swings while not locked on")]
+    [Tooltip("Not locked on, light attacks take turns through these sides, so each click shows a different swing. Locked on, the guard direction picks the side instead. (Top currently shows the Right swing; see AnimationVarietySetup.)")]
+    [SerializeField] private GuardDirection[] freeSwingOrder = { GuardDirection.Left, GuardDirection.Right };
+
     [Header("Reaction variety")]
     [Tooltip("Number of hit-reaction clips in the Animator's HitReact blend tree.")]
     [SerializeField] private int hitVariants = 2;
@@ -103,6 +110,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
     private static readonly int HitVariantHash = Animator.StringToHash("HitVariant");
     private static readonly int BlockHitVariantHash = Animator.StringToHash("BlockHitVariant");
 
+    private int freeSwingIndex;   // next entry of freeSwingOrder
     private bool attackPressPending;
     private float attackPressStart;
 
@@ -292,8 +300,10 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
     }
 
     /// <summary>
-    /// Start a light attack from the current guard direction. Returns false
-    /// if the fighter can't attack right now (busy, blocking or out of stamina).
+    /// Start a light attack. Locked on: from the guard direction. Not locked
+    /// on: the next side in freeSwingOrder, so each click shows a different
+    /// swing. Returns false if the fighter can't attack right now (busy,
+    /// blocking or out of stamina).
     /// </summary>
     public bool TryLightAttack()
     {
@@ -301,7 +311,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
             return false;
 
         IsHeavyAttack = false;
-        AttackDirection = Guard;
+        AttackDirection = NextLightDirection();
 
         SetState(CombatState.Windup);
         animator.SetInteger(AttackIndexHash, (int)AttackDirection);
@@ -324,6 +334,19 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
         SetState(CombatState.Windup);
         animator.SetTrigger(AttackHeavyHash);
         return true;
+    }
+
+    // The guard is only chosen while locked on; otherwise take turns through
+    // freeSwingOrder. AttackDirection is set from it, so blocks are judged on
+    // the side the swing visibly comes from.
+    private GuardDirection NextLightDirection()
+    {
+        bool lockedOn = mover != null && mover.IsLockedOn;
+        if (lockedOn || freeSwingOrder == null || freeSwingOrder.Length == 0)
+            return Guard;
+        GuardDirection next = freeSwingOrder[freeSwingIndex % freeSwingOrder.Length];
+        freeSwingIndex = (freeSwingIndex + 1) % freeSwingOrder.Length;
+        return next;
     }
 
     // Checks the state, then pays the stamina (nothing is spent if refused).

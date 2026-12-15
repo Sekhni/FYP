@@ -15,8 +15,9 @@ using UnityEngine;
 ///    bakes its root movement into the pose so the feet don't slide.
 /// 2. Attacks: one light swing per guard direction, states
 ///    Attack_Light_Left / _Right / _Top (AttackLight trigger + AttackIndex
-///    0-2, the GuardDirection value), and the old attack state becomes
-///    Attack_Heavy (AttackHeavy trigger). Each light clip gets the
+///    0-2, the GuardDirection value; Top currently reuses the Right clip),
+///    and the old attack state becomes Attack_Heavy (AttackHeavy trigger).
+///    Each light clip gets the
 ///    ActiveStart / ActiveEnd / AttackEnd Animation Events, placed where the
 ///    sword tip moves fastest (measured: tip speed above ~15 m/s).
 /// 3. Hit reactions: HitReact plays one of two clips (HitVariant) and
@@ -45,9 +46,11 @@ public static class AnimationVarietySetup
     // local space during its fastest part:
     //   slash (3): tip moves left to right and rises   -> Left
     //   slash:     tip moves right to left and falls   -> Right
-    //   slash (4): tip falls straight down, x ~ 0       -> Top
     // (slash (5) is the same swing as slash, so it was dropped; the heavy
     // attack's clip swings from the left.)
+    // Top has no good overhead clip yet: slash (4) and "sword and shield
+    // attack" both fall from above the head but looked wrong in play, so Top
+    // reuses slash as a stand-in (the game still treats it as a top attack).
     // Event times are fractions of the clip: ActiveStart, ActiveEnd,
     // AttackEnd. ActiveStart/ActiveEnd bracket the 2% steps where the tip
     // moves faster than ~15 m/s (clip played at 1x); AttackEnd is where the
@@ -56,7 +59,9 @@ public static class AnimationVarietySetup
     {
         ("Attack_Light_Left",  Anim + "sword and shield slash (3).fbx", 0.43f, 0.54f, 0.72f),
         ("Attack_Light_Right", Anim + "sword and shield slash.fbx",     0.35f, 0.48f, 0.70f),
-        ("Attack_Light_Top",   Anim + "sword and shield slash (4).fbx", 0.53f, 0.60f, 0.72f),
+        // Stand-in: same clip as Right. The Animation Events are written to
+        // the clip, which both states share, so these timings must equal Right's.
+        ("Attack_Light_Top",   Anim + "sword and shield slash.fbx",     0.35f, 0.48f, 0.70f),
     };
     private const float LightAttackSpeed = 1.5f;   // playback speed of the light swing states
     private const float HeavyAttackSpeed = 1.2f;   // the heavy swing plays slower than before (1.5)
