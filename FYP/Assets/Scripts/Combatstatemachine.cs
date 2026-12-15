@@ -204,8 +204,22 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
         // A press made while blocking, rolling, swinging, stunned or staggered doesn't carry over.
         attackPressPending = false;
 
-        if (State == CombatState.Idle || State == CombatState.Staggered)
-            return;   // a stagger is ended by PoiseComponent
+        if (State == CombatState.Idle)
+            return;
+
+        if (State == CombatState.Staggered)
+        {
+            // PoiseComponent ends a stagger (OnStaggerEnded). Fail-safe: if it
+            // was disabled or removed mid-stagger, or the end was missed, don't
+            // stay staggered for ever.
+            if (poise == null || !poise.isActiveAndEnabled || !poise.IsStaggered)
+            {
+                Debug.LogWarning($"CombatStateMachine on {name}: stagger not ended by PoiseComponent " +
+                                 "(missing, disabled, or its StaggerEnded was missed). Forcing Idle.");
+                EndStagger();
+            }
+            return;
+        }
 
         timeInState += Time.deltaTime;
 
@@ -216,7 +230,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
                 animator.ResetTrigger(HitHash);
                 SetState(CombatState.Idle);
             }
-            return;   // the fail-safe below is only for attacks
+            return;   // the timed fail-safe below is only for attacks
         }
 
         if (timeInState > failSafeSeconds)
@@ -302,6 +316,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
             return false;
 
         IsHeavyAttack = true;
+        // Placeholder: the rules use the guard direction, but the one heavy clip
+        // always swings from the left ("heavy attack variations" are item 2 in
+        // the GDD section 11 cut order).
         AttackDirection = Guard;
 
         SetState(CombatState.Windup);
@@ -335,8 +352,14 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
         }
         else if (result == HitResult.Blocked)
         {
-            animator.SetFloat(BlockHitVariantHash, UnityEngine.Random.Range(0, Mathf.Max(1, blockHitVariants)));
-            animator.SetTrigger(BlockHitHash);
+            // A blocked heavy can break poise: the stagger has already started
+            // and dropped the guard, so play no block reaction (its trigger
+            // would stay set and fire the next time the guard goes up).
+            if (State != CombatState.Staggered)
+            {
+                animator.SetFloat(BlockHitVariantHash, UnityEngine.Random.Range(0, Mathf.Max(1, blockHitVariants)));
+                animator.SetTrigger(BlockHitHash);
+            }
             StartKnockback(attacker, blockKnockbackDistance);
         }
     }
@@ -344,14 +367,19 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
     private void OnStaggerStarted()
     {
         CancelAttack();
+        animator.ResetTrigger(BlockHitHash);   // a block reaction from an earlier hit must not play after the stagger
         PlayHitReaction();   // placeholder: there is no stumble clip yet
         SetState(CombatState.Staggered);
     }
 
     private void OnStaggerEnded()
     {
-        if (State != CombatState.Staggered)
-            return;
+        if (State == CombatState.Staggered)
+            EndStagger();
+    }
+
+    private void EndStagger()
+    {
         animator.ResetTrigger(HitHash);
         SetState(CombatState.Idle);
     }

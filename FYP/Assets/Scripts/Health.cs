@@ -43,6 +43,9 @@ public class Health : MonoBehaviour
     private PoiseComponent poise;
     private float deadTimer;
 
+    // A disabled PoiseComponent doesn't tick, so its stagger never ends: treat it as no poise.
+    private bool PoiseActive => poise != null && poise.isActiveAndEnabled;
+
     public string DisplayName => string.IsNullOrEmpty(displayName) ? name : displayName;
     public float Current { get; private set; }
     public float Max => maxHealth;
@@ -88,7 +91,7 @@ public class Health : MonoBehaviour
             AttackerInFront = IsInFront(attacker),
             Guard = guard != null ? guard.Guard : GuardDirection.Top,
             StaminaEmpty = stamina != null && stamina.IsEmpty,
-            IsStaggered = poise != null && poise.IsStaggered,
+            IsStaggered = PoiseActive && poise.IsStaggered,
         };
         HitOutcome outcome = rules.Resolve(attack, defender);
         if (outcome.Result == HitResult.Ignored)
@@ -103,7 +106,7 @@ public class Health : MonoBehaviour
         if (stamina != null)
             stamina.Spend(outcome.StaminaCost, outcome.Result == HitResult.Blocked ? "block" : "wrong guard");
         // Poise before HitReceived, so a reaction already knows the hit staggered.
-        if (poise != null && !IsDead)
+        if (PoiseActive && !IsDead)
             poise.Damage(outcome.PoiseDamage);
 
         Damaged?.Invoke(outcome.Result, outcome.Damage);

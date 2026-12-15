@@ -391,6 +391,11 @@ public class PlayerController : MonoBehaviour
         if (ReferenceEquals(target, LockTarget))
             return;
         LockTarget = target;
+        // The guard is only chosen, and shown, while locked on, so on unlocking
+        // go back to the default guard: blocks and attacks while unlocked use
+        // it, and the next lock starts from it.
+        if (target == null)
+            SetGuard(startGuard);
         LockTargetChanged?.Invoke(target);
     }
 

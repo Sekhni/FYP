@@ -53,6 +53,11 @@ public class CombatHud : MonoBehaviour
         {
             float share = max > 0f ? Mathf.Clamp01(current / max) : 0f;
             Fill.anchorMax = new Vector2(share, 1f);
+            // The fill is inset by BarInset on each side, so if its share is no
+            // wider than the two insets together it would turn inside out and
+            // show a thin sliver: hide it instead.
+            float width = ((RectTransform)Fill.parent).rect.width;
+            FillImage.enabled = share * width > 2f * BarInset;
             FillImage.color = colour;
             if (Label != null)
                 Label.text = text;
@@ -193,6 +198,7 @@ public class CombatHud : MonoBehaviour
     // ------------------------------------------------------------ Building
 
     private static readonly Color BarBackground = new Color(0f, 0f, 0f, 0.6f);
+    private const float BarInset = 2f;   // canvas units between a bar's edge and its fill
 
     private void Build()
     {
@@ -255,8 +261,8 @@ public class CombatHud : MonoBehaviour
         fill.SetParent(back, false);
         fill.anchorMin = Vector2.zero;
         fill.anchorMax = Vector2.one;
-        fill.offsetMin = new Vector2(2f, 2f);
-        fill.offsetMax = new Vector2(-2f, -2f);
+        fill.offsetMin = new Vector2(BarInset, BarInset);
+        fill.offsetMax = new Vector2(-BarInset, -BarInset);
         var bar = new Bar { Background = background, Fill = fill, FillImage = fill.gameObject.AddComponent<Image>() };
         bar.FillImage.raycastTarget = false;
 
