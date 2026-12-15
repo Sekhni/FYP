@@ -10,13 +10,18 @@ using UnityEngine;
 /// arrive on that side; to hit it, attack from another direction, or empty
 /// its stamina (each block costs some) so the guard breaks.
 ///
+/// Stamina: like any fighter it gets none back while guarding or attacking.
+/// When it runs out it rests (body green, guard down, no attacks) until its
+/// stamina is back to restUntilStamina (a share of full; half by default):
+/// a window to punish it.
+///
 /// Attack: wait -> wind up (body yellow, a yellow ball on the side the
 /// strike comes from) -> strike. Block on the side the yellow ball is on as
 /// you see it (that is the dummy's attack direction, mirrored). The strike
 /// is a range-and-arc check, not a blade sweep: this is a test target, not
 /// a fighter. Its body colour after the strike tells you what happened:
 ///   red = you got hit,   blue = you blocked,   white = you rolled through.
-/// Each swing costs stamina; with none left it skips the swing.
+/// Each swing costs stamina; with none left it rests instead (see Stamina).
 ///
 /// Poise: hits (and blocked heavy attacks) wear down its poise
 /// (PoiseComponent); at zero it is staggered (purple, leaning, no guard and
@@ -51,6 +56,9 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     [SerializeField] private bool guards = true;
     [Tooltip("Shortest and longest time, in seconds, before the guard moves to another side.")]
     [SerializeField] private Vector2 guardChangeInterval = new Vector2(2f, 4f);
+    [Tooltip("Share of full stamina it must get back before a rest ends. It rests (guard down, no attacks) when its stamina runs out, since its guard stops stamina coming back.")]
+    [Range(0.1f, 1f)]
+    [SerializeField] private float restUntilStamina = 0.5f;
 
     [Header("Facing")]
     [SerializeField] private bool facePlayer = true;
@@ -64,6 +72,8 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     [SerializeField] private Color dodgedColour = Color.white;
     [SerializeField] private Color hurtColour = new Color(1f, 0.5f, 0.5f);
     [SerializeField] private Color staggeredColour = new Color(0.6f, 0.3f, 0.9f);
+    [Tooltip("Body colour while resting to get its stamina back (guard down).")]
+    [SerializeField] private Color restingColour = new Color(0.35f, 0.75f, 0.45f);
     [SerializeField] private Color guardMarkerColour = new Color(0.3f, 0.6f, 1f);
 
     [Header("Direction markers (dummy's local space)")]
@@ -91,14 +101,15 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     private GuardDirection attackDirection;
     private Transform marker;
     private Renderer markerRenderer;
+    private bool resting;
 
     private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
     private static readonly int ColorId = Shader.PropertyToID("_Color");
 
     // ---- IGuard (read by Health) ----
 
-    /// <summary>The guard is up only while waiting between swings, alive and not staggered.</summary>
-    public bool IsBlocking => guards && phase == Phase.Waiting && !health.IsDead && !IsStaggered;
+    /// <summary>The guard is up only while waiting between swings, alive, not staggered and not resting.</summary>
+    public bool IsBlocking => guards && phase == Phase.Waiting && !resting && !health.IsDead && !IsStaggered;
 
     public GuardDirection Guard { get; private set; } = GuardDirection.Top;
 
@@ -109,11 +120,12 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     public bool IsWindingUp => phase == Phase.WindUp && !health.IsDead;
 
     /// <summary>
-    /// True while winding up, striking or staggered, so its stamina only comes
-    /// back between swings. Its guard does not count: the dummy holds it the
-    /// whole time it waits, so counting it would stop its stamina for good.
+    /// True while guarding, winding up, striking or staggered (GDD section 4:
+    /// stamina comes back only while idle). With guards on, the dummy guards
+    /// whenever it waits, so its stamina only comes back while it rests after
+    /// running out.
     /// </summary>
-    public bool IsActing => phase != Phase.Waiting || IsStaggered;
+    public bool IsActing => phase != Phase.Waiting || IsStaggered || IsBlocking;
 
     private bool IsStaggered => poise != null && poise.IsStaggered;
 
@@ -194,17 +206,37 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
         if (facePlayer && player != null)
             TurnTowards(player.transform.position);
 
+        UpdateRest();
         UpdateGuard();
-        if (attacks && player != null)
+        if (attacks && player != null && !resting)
             UpdateAttack();
 
-        Color body = hurtFlash > 0f ? hurtColour : blockFlash > 0f ? blockedColour : currentColour;
+        Color body = hurtFlash > 0f ? hurtColour : blockFlash > 0f ? blockedColour
+                   : resting ? restingColour : currentColour;
         ApplyColour(body);
 
         if (phase == Phase.WindUp)
             ShowMarker(true, attackDirection, windUpColour);
         else
             ShowMarker(IsBlocking, Guard, guardMarkerColour);
+    }
+
+    // Out of stamina between swings: lower the guard and rest until enough is back.
+    private void UpdateRest()
+    {
+        if (stamina == null)
+            return;
+        if (!resting && phase == Phase.Waiting && stamina.IsEmpty)
+        {
+            resting = true;
+            Debug.Log($"[Stamina] {name}: out of stamina, resting with its guard down");
+        }
+        else if (resting && stamina.Current >= restUntilStamina * stamina.Max)
+        {
+            resting = false;
+            timer = timeBetweenAttacks;   // a full gap before the next strike
+            Debug.Log($"[Stamina] {name}: rested");
+        }
     }
 
     private void UpdateGuard()
@@ -316,6 +348,7 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     {
         transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
         uprightRotation = transform.rotation;
+        resting = false;   // Refill also fills its stamina
     }
 
     // ------------------------------------------------------------ Marker
