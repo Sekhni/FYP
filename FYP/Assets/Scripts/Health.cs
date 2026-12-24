@@ -12,11 +12,16 @@ using UnityEngine.Serialization;
 ///                  and Guard direction; only covers attackers within blockArc
 ///   stamina        StaminaComponent (none = blocks never break)
 ///   stagger        PoiseComponent (none = never staggered)
-/// Results: Dodged (nothing), Blocked (stamina cost, chip damage, poise only
+///   parry          IParry (CombatStateMachine): a parry window is open
+/// Results: Dodged (nothing), Parried (nothing to this fighter; the
+/// attacker's PoiseComponent, on it or a parent, takes the parry's poise
+/// damage), Blocked (stamina cost, chip damage, poise only
 /// from heavy attacks), or Hit (damage and poise damage; reduced through a
 /// wrong-direction guard; full when an empty-stamina guard breaks).
-/// Then this applies the damage, spends the stamina and deals the poise
-/// damage (which may stagger), and raises Damaged and HitReceived.
+/// Then this applies the damage, on a parry tells IParry (ConsumeParry) and
+/// deals the attacker's poise damage, spends the stamina and deals the poise
+/// damage (which may stagger), and raises Damaged and HitReceived (with
+/// Parried and 0 damage for a parry).
 /// The bars are drawn by CombatHud.
 /// </summary>
 public class Health : MonoBehaviour
@@ -38,6 +43,7 @@ public class Health : MonoBehaviour
     [SerializeField] private DefenceRules rules = new DefenceRules();
 
     private IGuard guard;
+    private IParry parry;
     private PlayerController mover;
     private StaminaComponent stamina;
     private PoiseComponent poise;
@@ -62,6 +68,7 @@ public class Health : MonoBehaviour
     {
         Current = maxHealth;
         guard = GetComponent<IGuard>();
+        parry = GetComponent<IParry>();
         mover = GetComponent<PlayerController>();
         stamina = GetComponent<StaminaComponent>();
         poise = GetComponent<PoiseComponent>();
@@ -92,6 +99,7 @@ public class Health : MonoBehaviour
             Guard = guard != null ? guard.Guard : GuardDirection.Top,
             StaminaEmpty = stamina != null && stamina.IsEmpty,
             IsStaggered = PoiseActive && poise.IsStaggered,
+            ParryOpen = parry != null && parry.IsParryOpen,
         };
         HitOutcome outcome = rules.Resolve(attack, defender);
         if (outcome.Result == HitResult.Ignored)
@@ -100,10 +108,22 @@ public class Health : MonoBehaviour
         Current = Mathf.Max(0f, Current - outcome.Damage);
 
         string from = attacker != null ? attacker.name : "?";
+        string guardText = defender.IsBlocking ? defender.Guard + " guard" : "no guard";
+        if (defender.ParryOpen)
+            guardText = defender.IsBlocking ? guardText + ", parry window" : $"parry window ({defender.Guard})";
         Debug.Log($"[Health] {name}: {attack.Direction} {(attack.IsHeavy ? "heavy" : "light")} from {from} " +
-                  $"vs {(defender.IsBlocking ? defender.Guard + " guard" : "no guard")} -> {outcome} -> {Current:0}/{maxHealth:0}");
+                  $"vs {guardText} -> {outcome} -> {Current:0}/{maxHealth:0}");
 
-        if (stamina != null)
+        if (outcome.Result == HitResult.Parried)
+        {
+            parry.ConsumeParry(attacker);   // closes the window: one press parries one attack
+            // The attacker loses poise (and may be staggered) before the events below.
+            PoiseComponent attackerPoise = attacker != null ? attacker.GetComponentInParent<PoiseComponent>() : null;
+            if (attackerPoise != null && attackerPoise.isActiveAndEnabled)
+                attackerPoise.Damage(outcome.AttackerPoiseDamage);
+        }
+
+        if (stamina != null && outcome.StaminaCost > 0f)
             stamina.Spend(outcome.StaminaCost, outcome.Result == HitResult.Blocked ? "block" : "wrong guard");
         // Poise before HitReceived, so a reaction already knows the hit staggered.
         if (PoiseActive && !IsDead)

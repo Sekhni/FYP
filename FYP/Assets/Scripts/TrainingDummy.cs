@@ -20,7 +20,9 @@ using UnityEngine;
 /// you see it (that is the dummy's attack direction, mirrored). The strike
 /// is a range-and-arc check, not a blade sweep: this is a test target, not
 /// a fighter. Its body colour after the strike tells you what happened:
-///   red = you got hit,   blue = you blocked,   white = you rolled through.
+///   red = you got hit,   blue = you blocked,   white = you rolled through,
+///   cyan = you parried (tap block on that side just before the strike; the
+///   dummy loses poise, so a few parries stagger it).
 /// Each swing costs stamina; with none left it rests instead (see Stamina).
 ///
 /// Poise: hits (and blocked heavy attacks) wear down its poise
@@ -70,6 +72,8 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     [SerializeField] private Color hitPlayerColour = new Color(0.9f, 0.15f, 0.15f);
     [SerializeField] private Color blockedColour = new Color(0.3f, 0.6f, 1f);
     [SerializeField] private Color dodgedColour = Color.white;
+    [Tooltip("Body colour after the player parried its strike.")]
+    [SerializeField] private Color parriedColour = new Color(0.3f, 1f, 0.95f);
     [SerializeField] private Color hurtColour = new Color(1f, 0.5f, 0.5f);
     [SerializeField] private Color staggeredColour = new Color(0.6f, 0.3f, 0.9f);
     [Tooltip("Body colour while resting to get its stamina back (guard down).")]
@@ -275,7 +279,10 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
             case Phase.WindUp:
                 if (timer <= 0f)
                 {
-                    currentColour = Strike();
+                    Color result = Strike();
+                    if (IsStaggered)
+                        break;   // a parry broke its poise: OnStaggerStarted has already reset the swing
+                    currentColour = result;
                     phase = Phase.ShowResult;
                     timer = 0.4f;
                 }
@@ -304,6 +311,7 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
         switch (player.TakeHit(attack, transform))
         {
             case HitResult.Blocked: return blockedColour;
+            case HitResult.Parried: return parriedColour;
             case HitResult.Dodged:  return dodgedColour;
             case HitResult.Hit:     return hitPlayerColour;
             default:                return idleColour;

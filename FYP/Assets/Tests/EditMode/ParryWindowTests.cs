@@ -260,4 +260,30 @@ public class ParryWindowTests
         p.Press();
         Assert.IsTrue(p.IsOpen);
     }
+
+    [Test]
+    public void CloseWindowEndsItWithoutAMiss()
+    {
+        ParryWindow p = NewWindow();
+        p.Press();
+        p.Release();
+        p.CloseWindow();
+        Assert.IsFalse(p.IsOpen);
+        Assert.IsFalse(p.TryParry());
+        Assert.IsFalse(p.Tick(0.5f));   // no miss is reported later either
+        Assert.IsFalse(p.InMissRecovery);
+        Assert.IsTrue(p.Press());       // and a new press opens a window at once
+    }
+
+    [Test]
+    public void CloseWindowKeepsMissRecovery()
+    {
+        ParryWindow p = NewWindow();
+        p.Press();
+        p.Release();
+        p.Tick(0.18f);                  // missed
+        p.CloseWindow();
+        Assert.IsTrue(p.InMissRecovery);
+        Assert.IsFalse(p.Press());
+    }
 }

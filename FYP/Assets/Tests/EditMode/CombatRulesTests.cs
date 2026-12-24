@@ -415,4 +415,130 @@ public class CombatRulesTests
         Assert.AreEqual(HitResult.Blocked, o.Result);
         Assert.AreEqual(5f, o.Damage, Tol);
     }
+
+    // ------------------------------------------------------------ Parry
+
+    // A parry window is open; block may or may not still be held.
+    private static DefenderState Parrying(GuardDirection guard, bool stillHeld)
+    {
+        DefenderState d = Guarding(guard);
+        d.IsBlocking = stillHeld;
+        d.ParryOpen = true;
+        return d;
+    }
+
+    [Test]
+    public void Resolve_ParryInTheRightDirectionCostsNothingAndHurtsTheAttacker()
+    {
+        // The attacker's Left arrives on the defender's Right.
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Left), Parrying(GuardDirection.Right, stillHeld: true));
+        Assert.AreEqual(HitResult.Parried, o.Result);
+        Assert.AreEqual(0f, o.Damage, Tol);
+        Assert.AreEqual(0f, o.StaminaCost, Tol);
+        Assert.AreEqual(0f, o.PoiseDamage, Tol);
+        Assert.AreEqual(40f, o.AttackerPoiseDamage, Tol);
+    }
+
+    [Test]
+    public void Resolve_TappedParryWorksWithBlockAlreadyLetGo()
+    {
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Top), Parrying(GuardDirection.Top, stillHeld: false));
+        Assert.AreEqual(HitResult.Parried, o.Result);
+    }
+
+    [Test]
+    public void Resolve_HeavyAttacksCanBeParried()
+    {
+        HitOutcome o = Rules.Resolve(Heavy(GuardDirection.Top), Parrying(GuardDirection.Top, stillHeld: true));
+        Assert.AreEqual(HitResult.Parried, o.Result);
+        Assert.AreEqual(0f, o.PoiseDamage, Tol);
+    }
+
+    [Test]
+    public void Resolve_ParryWorksWithEmptyStamina()
+    {
+        DefenderState d = Parrying(GuardDirection.Top, stillHeld: true);
+        d.StaminaEmpty = true;
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Top), d);
+        Assert.AreEqual(HitResult.Parried, o.Result);
+        Assert.AreEqual(0f, o.Damage, Tol);
+    }
+
+    [Test]
+    public void Resolve_WrongDirectionParryWhileHeldIsAWrongGuard()
+    {
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Left), Parrying(GuardDirection.Left, stillHeld: true));
+        Assert.AreEqual(HitResult.Hit, o.Result);
+        Assert.IsTrue(o.WrongGuard);
+        Assert.AreEqual(0f, o.AttackerPoiseDamage, Tol);
+    }
+
+    [Test]
+    public void Resolve_WrongDirectionTapIsAFullHit()
+    {
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Left), Parrying(GuardDirection.Left, stillHeld: false));
+        Assert.AreEqual(HitResult.Hit, o.Result);
+        Assert.IsFalse(o.WrongGuard);
+        Assert.AreEqual(20f, o.Damage, Tol);
+        Assert.AreEqual(0f, o.AttackerPoiseDamage, Tol);
+    }
+
+    [Test]
+    public void Resolve_ParryFacingAwayFails()
+    {
+        DefenderState d = Parrying(GuardDirection.Top, stillHeld: false);
+        d.AttackerInFront = false;
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Top), d);
+        Assert.AreEqual(HitResult.Hit, o.Result);
+        Assert.AreEqual(20f, o.Damage, Tol);
+    }
+
+    [Test]
+    public void Resolve_StaggeredCannotParry()
+    {
+        DefenderState d = Parrying(GuardDirection.Top, stillHeld: false);
+        d.IsStaggered = true;
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Top), d);
+        Assert.AreEqual(HitResult.Hit, o.Result);
+        Assert.AreEqual(30f, o.Damage, Tol);
+    }
+
+    [Test]
+    public void Resolve_DodgeComesBeforeParry()
+    {
+        DefenderState d = Parrying(GuardDirection.Top, stillHeld: true);
+        d.IsDodging = true;
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Top), d);
+        Assert.AreEqual(HitResult.Dodged, o.Result);
+        Assert.AreEqual(0f, o.AttackerPoiseDamage, Tol);
+    }
+
+    [Test]
+    public void Resolve_DeadCannotParry()
+    {
+        DefenderState d = Parrying(GuardDirection.Top, stillHeld: true);
+        d.IsDead = true;
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Top), d);
+        Assert.AreEqual(HitResult.Ignored, o.Result);
+        Assert.AreEqual(0f, o.AttackerPoiseDamage, Tol);
+    }
+
+    [Test]
+    public void Resolve_WrongDirectionParryWithEmptyStaminaBreaksTheGuard()
+    {
+        DefenderState d = Parrying(GuardDirection.Left, stillHeld: true);
+        d.StaminaEmpty = true;
+        HitOutcome o = Rules.Resolve(Light(GuardDirection.Left), d);
+        Assert.AreEqual(HitResult.Hit, o.Result);
+        Assert.IsTrue(o.GuardBroken);
+        Assert.AreEqual(20f, o.Damage, Tol);
+    }
+
+    [Test]
+    public void Resolve_ParryPoiseDamageCanBeTuned()
+    {
+        var rules = new DefenceRules { parryPoiseDamage = 25f };
+        HitOutcome o = rules.Resolve(Light(GuardDirection.Top), Parrying(GuardDirection.Top, stillHeld: true));
+        Assert.AreEqual(25f, o.AttackerPoiseDamage, Tol);
+    }
 }

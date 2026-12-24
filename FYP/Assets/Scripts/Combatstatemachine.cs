@@ -30,6 +30,13 @@ public enum CombatState
 /// Hold right mouse button (gamepad: left bumper) to block in the guard
 /// direction. You can't attack while blocking, and rolling (PlayerController)
 /// drops the block. Health decides what a block stops (DefenceRules).
+/// Parry: every block press made while idle and not rolling opens a parry window
+/// (ParryWindow: parryWindowLength, a tap is enough). An attack that arrives
+/// inside it, on the guarded side, is Parried (DefenceRules): no damage or
+/// stamina, and the attacker loses poise. Holding block through the window
+/// is a normal block; a tap that parried nothing is a miss, with no new
+/// window for parryMissRecovery. (The miss stamina cost and the riposte
+/// come later in Month 3.)
 /// Three Animation Events on every attack clip move the state forward:
 ///     ActiveStart  ->  Active
 ///     ActiveEnd    ->  Recovery
@@ -51,7 +58,7 @@ public enum CombatState
 /// blade against every HitBody's capsules. When it reports a target, that
 /// target's Health resolves the attack. Each target can be hit once per swing.
 /// </summary>
-public class CombatStateMachine : MonoBehaviour, IGuard, IActing
+public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
 {
     [Header("References (auto-filled if left empty)")]
     [SerializeField] private Animator animator;
@@ -77,6 +84,12 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
     [Header("Light swings while not locked on")]
     [Tooltip("Not locked on, light attacks take turns through these sides, so each click shows a different swing. Locked on, the guard direction picks the side instead. (Top currently shows the Right swing; see AnimationVarietySetup.)")]
     [SerializeField] private GuardDirection[] freeSwingOrder = { GuardDirection.Left, GuardDirection.Right };
+
+    [Header("Parry")]
+    [Tooltip("Seconds each block press keeps the parry window open (GDD section 4: 0.18).")]
+    [SerializeField] private float parryWindowLength = 0.18f;
+    [Tooltip("Seconds after a missed parry (block tapped, nothing parried) before a new window can open (GDD: 0.4).")]
+    [SerializeField] private float parryMissRecovery = 0.4f;
 
     [Header("Reaction variety")]
     [Tooltip("Number of hit-reaction clips in the Animator's HitReact blend tree.")]
@@ -123,6 +136,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
 
     private PlayerController mover;
     private HitCalculator hitCalculator;
+    private ParryWindow parryWindow;
 
     private float timeInState;
 
@@ -164,6 +178,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
         mover = GetComponent<PlayerController>();
         characterController = GetComponent<CharacterController>();
         stamina = GetComponent<StaminaComponent>();
+        parryWindow = new ParryWindow(parryWindowLength, parryMissRecovery);
 
         health = GetComponent<Health>();
         if (health != null)
@@ -201,7 +216,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
         UpdateKnockback();
 
         bool dodging = mover != null && mover.IsDodging;
-        UpdateBlock(dodging);
+        ReadBlockButton(out bool blockPressed, out bool blockHeld);
+        UpdateBlock(blockHeld, dodging);
+        UpdateParry(blockPressed, blockHeld, dodging);
 
         if (State == CombatState.Idle && !IsBlocking && !dodging)
         {
@@ -249,22 +266,76 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
         }
     }
 
-    private void UpdateBlock(bool dodging)
+    // Block / parry button: right mouse button or the gamepad's left bumper.
+    private static void ReadBlockButton(out bool pressed, out bool held)
     {
         Mouse mouse = Mouse.current;
         Gamepad pad = Gamepad.current;
-        bool held = (mouse != null && mouse.rightButton.isPressed)
-                 || (pad != null && pad.leftShoulder.isPressed);
+        pressed = (mouse != null && mouse.rightButton.wasPressedThisFrame)
+               || (pad != null && pad.leftShoulder.wasPressedThisFrame);
+        held = (mouse != null && mouse.rightButton.isPressed)
+            || (pad != null && pad.leftShoulder.isPressed);
+    }
 
-        bool blocking = held && State == CombatState.Idle && !dodging;
+    // The guard can go up (block or parry window): idle and not rolling.
+    private bool CanGuardNow(bool dodging) => State == CombatState.Idle && !dodging;
+
+    private void UpdateBlock(bool held, bool dodging)
+    {
+        bool blocking = held && CanGuardNow(dodging);
         if (blocking == IsBlocking)
             return;
 
         IsBlocking = blocking;
         if (animator != null)
+        {
             animator.SetBool(BlockingHash, blocking);
+            // A block reaction set while the guard was still rising (common
+            // with a quick parry) must not wait and play on the next block.
+            if (!blocking)
+                animator.ResetTrigger(BlockHitHash);
+        }
         if (logStateChanges)
             Debug.Log($"[Combat] {name} block {(blocking ? $"up ({Guard})" : "down")}");
+    }
+
+    // Every block press opens a parry window (ParryWindow, CombatMath), but
+    // only when the guard can go up. Starting anything else (an attack, a
+    // roll, a stun) closes it without a miss (whether that should count as a
+    // miss is decided with the miss cost, later in Month 3). A recovery that
+    // has already started carries on through a roll; a stagger clears it.
+    private void UpdateParry(bool pressed, bool held, bool dodging)
+    {
+        bool free = CanGuardNow(dodging);
+
+        bool opened = pressed && free && parryWindow.Press();
+        if (opened && logStateChanges)
+            Debug.Log($"[Combat] {name} parry window open ({Guard}, {parryWindow.WindowLength * 1000f:0} ms)");
+        if (!held && parryWindow.IsHeld)
+            parryWindow.Release();
+        if (!free)
+            parryWindow.CloseWindow();
+
+        // This frame's deltaTime is the time before the press, so don't take
+        // it off a window that has only just opened.
+        if (!opened && parryWindow.Tick(Time.deltaTime) && logStateChanges)
+            Debug.Log($"[Combat] {name} parry missed (no new window for {parryWindow.MissRecovery * 1000f:0} ms)");
+    }
+
+    /// <summary>
+    /// A parry window is open (read by Health). Checks the state again because
+    /// an attack can arrive after an attack or roll started this frame, before
+    /// the next UpdateParry closes the window.
+    /// </summary>
+    public bool IsParryOpen => parryWindow != null && parryWindow.IsOpen
+                            && CanGuardNow(mover != null && mover.IsDodging);
+
+    /// <summary>Health parried an attack: use up the window, so one press parries one attack.</summary>
+    public void ConsumeParry(Transform attacker)
+    {
+        parryWindow.TryParry();   // always true here: Health only parries while IsParryOpen
+        if (logStateChanges)
+            Debug.Log($"[Combat] {name} PARRIED {(attacker != null ? attacker.name : "?")}");
     }
 
     // Tap = light attack (on release), hold = heavy attack (once held long enough).
@@ -373,16 +444,21 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
             PlayHitReaction();
             StartKnockback(attacker, knockbackDistance);
         }
+        else if (result == HitResult.Parried)
+        {
+            // Placeholder: the block reaction, and only with the guard still
+            // up (after a tap its trigger would wait and fire on the next
+            // block). No push-back: a parry stops the attack dead.
+            if (IsBlocking)
+                PlayBlockReaction();
+        }
         else if (result == HitResult.Blocked)
         {
             // A blocked heavy can break poise: the stagger has already started
             // and dropped the guard, so play no block reaction (its trigger
             // would stay set and fire the next time the guard goes up).
             if (State != CombatState.Staggered)
-            {
-                animator.SetFloat(BlockHitVariantHash, UnityEngine.Random.Range(0, Mathf.Max(1, blockHitVariants)));
-                animator.SetTrigger(BlockHitHash);
-            }
+                PlayBlockReaction();
             StartKnockback(attacker, blockKnockbackDistance);
         }
     }
@@ -390,6 +466,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
     private void OnStaggerStarted()
     {
         CancelAttack();
+        parryWindow.Reset();   // a stagger ends any parry window and miss recovery
         animator.ResetTrigger(BlockHitHash);   // a block reaction from an earlier hit must not play after the stagger
         PlayHitReaction();   // placeholder: there is no stumble clip yet
         SetState(CombatState.Staggered);
@@ -418,6 +495,12 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing
     {
         animator.SetFloat(HitVariantHash, UnityEngine.Random.Range(0, Mathf.Max(1, hitVariants)));
         animator.SetTrigger(HitHash);
+    }
+
+    private void PlayBlockReaction()
+    {
+        animator.SetFloat(BlockHitVariantHash, UnityEngine.Random.Range(0, Mathf.Max(1, blockHitVariants)));
+        animator.SetTrigger(BlockHitHash);
     }
 
     private void StartKnockback(Transform attacker, float distance)

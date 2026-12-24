@@ -117,7 +117,17 @@ public sealed class ParryWindow
     }
 
     /// <summary>
-    /// No window and no recovery (for a respawn, a stagger or a dodge). Keeps
+    /// Close an open window with no parry and no miss (the fighter started
+    /// something else, such as an attack or a roll). Keeps any miss recovery
+    /// and IsHeld.
+    /// </summary>
+    public void CloseWindow()
+    {
+        openLeft = 0f;
+    }
+
+    /// <summary>
+    /// No window and no recovery (CombatStateMachine calls it on a stagger). Keeps
     /// IsHeld, since the block button may still be down.
     /// </summary>
     public void Reset()
