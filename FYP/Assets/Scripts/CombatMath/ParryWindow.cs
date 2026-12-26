@@ -13,6 +13,9 @@ using UnityEngine;
 ///   - block let go     -> a missed parry: MissRecovery seconds in which no
 ///     new window can open. The miss stamina cost, and keeping the guard
 ///     down during the recovery, are left to the caller.
+/// Starting an attack or a roll while the window is open closes it early
+/// (Abandon), by the same rule: a miss if block was let go. Being hit closes
+/// it with no miss (CloseWindow), since the hit is punishment enough.
 /// Pressing again while a window is open or during miss recovery opens no
 /// new window, so mashing block cannot keep a window open.
 /// </summary>
@@ -117,9 +120,25 @@ public sealed class ParryWindow
     }
 
     /// <summary>
-    /// Close an open window with no parry and no miss (the fighter started
-    /// something else, such as an attack or a roll). Keeps any miss recovery
-    /// and IsHeld.
+    /// The fighter chose to do something else (an attack or a roll): close an
+    /// open window early. Returns true if that is a missed parry (block was
+    /// let go), which starts the miss recovery, so rolling or attacking is no
+    /// free way out of a badly timed tap. Does nothing if no window is open.
+    /// </summary>
+    public bool Abandon()
+    {
+        if (!IsOpen)
+            return false;
+        openLeft = 0f;
+        if (IsHeld)
+            return false;
+        recoveryLeft = MissRecovery;
+        return true;
+    }
+
+    /// <summary>
+    /// Close an open window with no parry and no miss (the fighter was hit).
+    /// Keeps any miss recovery and IsHeld.
     /// </summary>
     public void CloseWindow()
     {

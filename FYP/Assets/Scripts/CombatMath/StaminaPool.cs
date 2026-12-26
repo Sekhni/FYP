@@ -40,7 +40,7 @@ public sealed class StaminaPool
         return true;
     }
 
-    /// <summary>Spend 'cost' whatever is left (blocks use this), stopping at zero. Restarts the regen delay.</summary>
+    /// <summary>Spend 'cost' whatever is left (blocks and missed parries use this), stopping at zero. Restarts the regen delay.</summary>
     public void Spend(float cost)
     {
         if (cost <= 0f)

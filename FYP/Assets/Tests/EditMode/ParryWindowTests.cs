@@ -286,4 +286,63 @@ public class ParryWindowTests
         Assert.IsTrue(p.InMissRecovery);
         Assert.IsFalse(p.Press());
     }
+
+    [Test]
+    public void AbandonAfterATapIsAMiss()
+    {
+        ParryWindow p = NewWindow();
+        p.Press();
+        p.Release();
+        p.Tick(0.05f);
+        Assert.IsTrue(p.Abandon());
+        Assert.IsFalse(p.IsOpen);
+        Assert.IsFalse(p.TryParry());
+        Assert.AreEqual(0.4f, p.MissRecoveryTimeLeft, Tol);   // full recovery, from now
+        Assert.IsFalse(p.Press());
+    }
+
+    [Test]
+    public void AbandonIsReportedOnlyOnce()
+    {
+        ParryWindow p = NewWindow();
+        p.Press();
+        p.Release();
+        Assert.IsTrue(p.Abandon());
+        Assert.IsFalse(p.Abandon());    // called every frame of the roll or attack
+        Assert.IsFalse(p.Tick(0.2f));   // and the closed window can't run out as well
+        Assert.AreEqual(0.2f, p.MissRecoveryTimeLeft, Tol);
+        Assert.IsFalse(p.Abandon());    // doesn't restart the recovery
+        Assert.AreEqual(0.2f, p.MissRecoveryTimeLeft, Tol);
+    }
+
+    [Test]
+    public void AbandonWhileHeldIsNotAMiss()
+    {
+        ParryWindow p = NewWindow();
+        p.Press();
+        Assert.IsFalse(p.Abandon());
+        Assert.IsFalse(p.IsOpen);
+        p.Release();
+        Assert.IsFalse(p.Tick(0.5f));   // letting go later costs nothing
+        Assert.IsFalse(p.InMissRecovery);
+    }
+
+    [Test]
+    public void AbandonWithNoWindowDoesNothing()
+    {
+        ParryWindow p = NewWindow();
+        Assert.IsFalse(p.Abandon());
+        Assert.IsFalse(p.InMissRecovery);
+    }
+
+    [Test]
+    public void AbandonAfterAParryIsNotAMiss()
+    {
+        ParryWindow p = NewWindow();
+        p.Press();
+        p.Release();
+        Assert.IsTrue(p.TryParry());
+        Assert.IsFalse(p.Abandon());    // attacking straight after a parry is free
+        Assert.IsFalse(p.InMissRecovery);
+    }
 }

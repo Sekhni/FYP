@@ -6,7 +6,8 @@ using UnityEngine;
 /// runs one pool in game time and reports changes.
 ///   - Attacks and rolls pay with TrySpend: refused only when stamina is
 ///     empty (CombatStateMachine, PlayerController, TrainingDummy).
-///   - Blocks pay with Spend, decided by Health / DefenceRules.
+///   - Blocks (decided by Health / DefenceRules) and missed parries
+///     (CombatStateMachine) pay with Spend, which is never refused.
 ///   - Stamina only comes back while the fighter isn't acting (IActing on
 ///     the same object: CombatStateMachine or TrainingDummy), so attacking,
 ///     blocking or rolling holds it where it is.
@@ -55,7 +56,7 @@ public class StaminaComponent : MonoBehaviour
         return true;
     }
 
-    /// <summary>Spend whatever is left (blocks), stopping at zero.</summary>
+    /// <summary>Spend whatever is left (blocks and missed parries), stopping at zero.</summary>
     public void Spend(float cost, string reason)
     {
         if (cost <= 0f)

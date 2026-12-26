@@ -34,9 +34,10 @@ public enum CombatState
 /// (ParryWindow: parryWindowLength, a tap is enough). An attack that arrives
 /// inside it, on the guarded side, is Parried (DefenceRules): no damage or
 /// stamina, and the attacker loses poise. Holding block through the window
-/// is a normal block; a tap that parried nothing is a miss, with no new
-/// window for parryMissRecovery. (The miss stamina cost and the riposte
-/// come later in Month 3.)
+/// is a normal block; a tap that parried nothing is a miss, even if an attack
+/// or roll cut it short: it costs parryMissStaminaCost, and neither block nor
+/// parry works for parryMissRecovery. Getting hit during the window is not a
+/// miss. (The riposte comes later in Month 3.)
 /// Three Animation Events on every attack clip move the state forward:
 ///     ActiveStart  ->  Active
 ///     ActiveEnd    ->  Recovery
@@ -88,8 +89,10 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     [Header("Parry")]
     [Tooltip("Seconds each block press keeps the parry window open (GDD section 4: 0.18).")]
     [SerializeField] private float parryWindowLength = 0.18f;
-    [Tooltip("Seconds after a missed parry (block tapped, nothing parried) before a new window can open (GDD: 0.4).")]
+    [Tooltip("Seconds after a missed parry (block tapped, nothing parried) before you can block or parry again (GDD: 0.4).")]
     [SerializeField] private float parryMissRecovery = 0.4f;
+    [Tooltip("Stamina a missed parry costs (GDD frame data: 10).")]
+    [SerializeField] private float parryMissStaminaCost = 10f;
 
     [Header("Reaction variety")]
     [Tooltip("Number of hit-reaction clips in the Animator's HitReact blend tree.")]
@@ -280,9 +283,12 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     // The guard can go up (block or parry window): idle and not rolling.
     private bool CanGuardNow(bool dodging) => State == CombatState.Idle && !dodging;
 
+    // The guard stays down during the recovery from a missed parry. Block still
+    // held when that ends goes up as a normal block (no parry window), as it
+    // does after a roll or a stun.
     private void UpdateBlock(bool held, bool dodging)
     {
-        bool blocking = held && CanGuardNow(dodging);
+        bool blocking = held && CanGuardNow(dodging) && !parryWindow.InMissRecovery;
         if (blocking == IsBlocking)
             return;
 
@@ -300,10 +306,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     }
 
     // Every block press opens a parry window (ParryWindow, CombatMath), but
-    // only when the guard can go up. Starting anything else (an attack, a
-    // roll, a stun) closes it without a miss (whether that should count as a
-    // miss is decided with the miss cost, later in Month 3). A recovery that
-    // has already started carries on through a roll; a stagger clears it.
+    // only when the guard can go up. Starting an attack or a roll abandons the
+    // window (a miss if block was let go); being hit just closes it. A recovery
+    // that has already started carries on through both; a stagger clears it.
     private void UpdateParry(bool pressed, bool held, bool dodging)
     {
         bool free = CanGuardNow(dodging);
@@ -313,13 +318,30 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
             Debug.Log($"[Combat] {name} parry window open ({Guard}, {parryWindow.WindowLength * 1000f:0} ms)");
         if (!held && parryWindow.IsHeld)
             parryWindow.Release();
-        if (!free)
+
+        bool missed = false;
+        if (State == CombatState.Stunned || State == CombatState.Staggered)
             parryWindow.CloseWindow();
+        else if (!free)
+            missed = parryWindow.Abandon();
 
         // This frame's deltaTime is the time before the press, so don't take
         // it off a window that has only just opened.
-        if (!opened && parryWindow.Tick(Time.deltaTime) && logStateChanges)
-            Debug.Log($"[Combat] {name} parry missed (no new window for {parryWindow.MissRecovery * 1000f:0} ms)");
+        if (!opened && parryWindow.Tick(Time.deltaTime))
+            missed = true;
+
+        if (missed)
+            OnParryMissed();
+    }
+
+    // Spend, not TrySpend: a miss takes whatever is left, and with no stamina
+    // it still has its recovery.
+    private void OnParryMissed()
+    {
+        if (logStateChanges)
+            Debug.Log($"[Combat] {name} parry missed (no block or parry for {parryWindow.MissRecovery * 1000f:0} ms)");
+        if (stamina != null)
+            stamina.Spend(parryMissStaminaCost, "missed parry");
     }
 
     /// <summary>
