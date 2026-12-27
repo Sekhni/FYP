@@ -37,7 +37,11 @@ public enum CombatState
 /// is a normal block; a tap that parried nothing is a miss, even if an attack
 /// or roll cut it short: it costs parryMissStaminaCost, and neither block nor
 /// parry works for parryMissRecovery. Getting hit during the window is not a
-/// miss. (The riposte comes later in Month 3.)
+/// miss.
+/// Riposte: a parry opens a riposte window (RiposteWindow: riposteWindowLength).
+/// The next light attack started inside it deals riposteDamageMultiplier times
+/// its damage, and uses the window up even if it misses or is blocked. A heavy
+/// attack or a roll neither gets the bonus nor uses it up; getting hit loses it.
 /// Three Animation Events on every attack clip move the state forward:
 ///     ActiveStart  ->  Active
 ///     ActiveEnd    ->  Recovery
@@ -94,6 +98,12 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     [Tooltip("Stamina a missed parry costs (GDD frame data: 10).")]
     [SerializeField] private float parryMissStaminaCost = 10f;
 
+    [Header("Riposte")]
+    [Tooltip("Seconds after a parry in which the next light attack is a riposte (GDD section 4: 1.2). 0 = no ripostes.")]
+    [SerializeField] private float riposteWindowLength = 1.2f;
+    [Tooltip("A riposte deals this many times the light attack's damage (GDD section 4: 2). Poise damage is not changed.")]
+    [SerializeField] private float riposteDamageMultiplier = 2f;
+
     [Header("Reaction variety")]
     [Tooltip("Number of hit-reaction clips in the Animator's HitReact blend tree.")]
     [SerializeField] private int hitVariants = 2;
@@ -140,6 +150,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     private PlayerController mover;
     private HitCalculator hitCalculator;
     private ParryWindow parryWindow;
+    private RiposteWindow riposteWindow;
 
     private float timeInState;
 
@@ -168,6 +179,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     /// <summary>True if the current (or last) attack is the heavy one.</summary>
     public bool IsHeavyAttack { get; private set; }
 
+    /// <summary>True if the current (or last) attack is a riposte: a light attack started inside the riposte window.</summary>
+    public bool IsRiposte { get; private set; }
+
     /// <summary>The direction the current (or last) attack comes from.</summary>
     public GuardDirection AttackDirection { get; private set; } = GuardDirection.Top;
 
@@ -182,6 +196,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         characterController = GetComponent<CharacterController>();
         stamina = GetComponent<StaminaComponent>();
         parryWindow = new ParryWindow(parryWindowLength, parryMissRecovery);
+        riposteWindow = new RiposteWindow(riposteWindowLength);
 
         health = GetComponent<Health>();
         if (health != null)
@@ -222,6 +237,8 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         ReadBlockButton(out bool blockPressed, out bool blockHeld);
         UpdateBlock(blockHeld, dodging);
         UpdateParry(blockPressed, blockHeld, dodging);
+        if (riposteWindow.Tick(Time.deltaTime) && logStateChanges)
+            Debug.Log($"[Combat] {name} riposte window over");
 
         if (State == CombatState.Idle && !IsBlocking && !dodging)
         {
@@ -352,12 +369,14 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     public bool IsParryOpen => parryWindow != null && parryWindow.IsOpen
                             && CanGuardNow(mover != null && mover.IsDodging);
 
-    /// <summary>Health parried an attack: use up the window, so one press parries one attack.</summary>
+    /// <summary>Health parried an attack: use up the parry window, so one press parries one attack, and open the riposte window.</summary>
     public void ConsumeParry(Transform attacker)
     {
         parryWindow.TryParry();   // always true here: Health only parries while IsParryOpen
+        riposteWindow.Open();
         if (logStateChanges)
-            Debug.Log($"[Combat] {name} PARRIED {(attacker != null ? attacker.name : "?")}");
+            Debug.Log($"[Combat] {name} PARRIED {(attacker != null ? attacker.name : "?")} " +
+                      $"(riposte window {riposteWindow.Length * 1000f:0} ms)");
     }
 
     // Tap = light attack (on release), hold = heavy attack (once held long enough).
@@ -395,8 +414,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     /// <summary>
     /// Start a light attack. Locked on: from the guard direction. Not locked
     /// on: the next side in freeSwingOrder, so each click shows a different
-    /// swing. Returns false if the fighter can't attack right now (busy,
-    /// blocking or out of stamina).
+    /// swing. Inside the riposte window it is a riposte (IsRiposte). Returns
+    /// false if the fighter can't attack right now (busy, blocking or out of
+    /// stamina).
     /// </summary>
     public bool TryLightAttack()
     {
@@ -404,6 +424,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
             return false;
 
         IsHeavyAttack = false;
+        IsRiposte = riposteWindow.TryUse();
         AttackDirection = NextLightDirection();
 
         SetState(CombatState.Windup);
@@ -419,6 +440,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
             return false;
 
         IsHeavyAttack = true;
+        IsRiposte = false;
         // Placeholder: the rules use the guard direction, but the one heavy clip
         // always swings from the left ("heavy attack variations" are item 2 in
         // the GDD section 11 cut order).
@@ -456,6 +478,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     {
         if (result == HitResult.Hit)
         {
+            riposteWindow.Close();   // the chance is lost
             // A hit that broke poise has already started the stagger
             // (Health applies poise first); don't shorten it to a stun.
             if (State != CombatState.Staggered)
@@ -489,6 +512,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     {
         CancelAttack();
         parryWindow.Reset();   // a stagger ends any parry window and miss recovery
+        riposteWindow.Close();
         animator.ResetTrigger(BlockHitHash);   // a block reaction from an earlier hit must not play after the stagger
         PlayHitReaction();   // placeholder: there is no stumble clip yet
         SetState(CombatState.Staggered);
@@ -559,9 +583,10 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     {
         if (target.Health == null)
             return;
+        float lightDamage = IsRiposte ? attackDamage * riposteDamageMultiplier : attackDamage;
         var attack = IsHeavyAttack
             ? new AttackInfo(heavyDamage, heavyPoiseDamage, AttackDirection, true)
-            : new AttackInfo(attackDamage, lightPoiseDamage, AttackDirection, false);
+            : new AttackInfo(lightDamage, lightPoiseDamage, AttackDirection, false);
         target.Health.TakeHit(attack, transform);
     }
 
@@ -595,7 +620,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         if (logStateChanges)
         {
             string detail = next == CombatState.Windup
-                ? $" ({AttackDirection} {(IsHeavyAttack ? "heavy" : "light")})"
+                ? $" ({AttackDirection} {(IsHeavyAttack ? "heavy" : IsRiposte ? "riposte" : "light")})"
                 : "";
             Debug.Log($"[Combat] {name} -> {next}{detail}");
         }

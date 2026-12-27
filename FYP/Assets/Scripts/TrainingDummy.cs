@@ -22,7 +22,8 @@ using UnityEngine;
 /// a fighter. Its body colour after the strike tells you what happened:
 ///   red = you got hit,   blue = you blocked,   white = you rolled through,
 ///   cyan = you parried (tap block on that side just before the strike; the
-///   dummy loses poise, so a few parries stagger it).
+///   dummy loses poise, so a few parries stagger it, and it reels with its
+///   guard down for parriedReelTime: hit it with a light attack for a riposte).
 /// Each swing costs stamina; with none left it rests instead (see Stamina).
 ///
 /// Poise: hits (and blocked heavy attacks) wear down its poise
@@ -42,6 +43,10 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     [SerializeField] private float timeBetweenAttacks = 2.5f;
     [Tooltip("How long it glows yellow before striking. This is your reaction window.")]
     [SerializeField] private float windUpTime = 0.7f;
+    [Tooltip("Seconds the result colour shows after a strike. The guard stays down.")]
+    [SerializeField] private float resultTime = 0.4f;
+    [Tooltip("Seconds the guard stays down after the player parries a strike (also if that parry staggers it). Keep it longer than the riposte window (1.2) plus the time a light attack takes to land (about 0.5), so no riposte is blocked.")]
+    [SerializeField] private float parriedReelTime = 1.8f;
     [SerializeField] private float attackDamage = 15f;
     [Tooltip("Poise damage dealt by a strike that lands.")]
     [SerializeField] private float attackPoiseDamage = 20f;
@@ -98,6 +103,8 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     private Phase phase = Phase.Waiting;
     private float timer;
     private float guardTimer;
+    private float waitAfterResult;   // the wait that follows the result phase
+    private float reelUntil;   // Time.time until which a parry keeps the guard down
     private Color currentColour;
     private float hurtFlash;
     private float blockFlash;
@@ -112,8 +119,9 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
 
     // ---- IGuard (read by Health) ----
 
-    /// <summary>The guard is up only while waiting between swings, alive, not staggered and not resting.</summary>
-    public bool IsBlocking => guards && phase == Phase.Waiting && !resting && !health.IsDead && !IsStaggered;
+    /// <summary>The guard is up only while waiting between swings (so not while reeling from a parry), alive, not staggered and not resting.</summary>
+    public bool IsBlocking => guards && phase == Phase.Waiting && !resting && !health.IsDead && !IsStaggered
+                           && !IsReeling;
 
     public GuardDirection Guard { get; private set; } = GuardDirection.Top;
 
@@ -124,14 +132,15 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
     public bool IsWindingUp => phase == Phase.WindUp && !health.IsDead;
 
     /// <summary>
-    /// True while guarding, winding up, striking or staggered (GDD section 4:
+    /// True while guarding, winding up, striking, reeling or staggered (GDD section 4:
     /// stamina comes back only while idle). With guards on, the dummy guards
     /// whenever it waits, so its stamina only comes back while it rests after
     /// running out.
     /// </summary>
-    public bool IsActing => phase != Phase.Waiting || IsStaggered || IsBlocking;
+    public bool IsActing => phase != Phase.Waiting || IsStaggered || IsReeling || IsBlocking;
 
     private bool IsStaggered => poise != null && poise.IsStaggered;
+    private bool IsReeling => Time.time < reelUntil;
 
     private void Awake()
     {
@@ -279,12 +288,17 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
             case Phase.WindUp:
                 if (timer <= 0f)
                 {
-                    Color result = Strike();
+                    HitResult result = Strike();
+                    if (result == HitResult.Parried)
+                        reelUntil = Time.time + parriedReelTime;   // outlasts the stagger if the parry caused one
                     if (IsStaggered)
                         break;   // a parry broke its poise: OnStaggerStarted has already reset the swing
-                    currentColour = result;
+                    currentColour = ResultColour(result);
                     phase = Phase.ShowResult;
-                    timer = 0.4f;
+                    timer = result == HitResult.Parried ? parriedReelTime : resultTime;
+                    // A longer reel shortens the wait, so strikes keep their rhythm
+                    // and its poise gets no extra time to come back between parries.
+                    waitAfterResult = Mathf.Max(0f, timeBetweenAttacks - (timer - resultTime));
                 }
                 break;
 
@@ -293,22 +307,28 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
                 {
                     currentColour = idleColour;
                     phase = Phase.Waiting;
-                    timer = timeBetweenAttacks;
+                    timer = waitAfterResult;
                 }
                 break;
         }
     }
 
-    private Color Strike()
+    // Ignored = out of reach (or the player is already dead).
+    private HitResult Strike()
     {
         Vector3 toPlayer = Flat(player.transform.position - transform.position);
         bool inReach = toPlayer.magnitude <= attackRange
                     && Vector3.Angle(transform.forward, toPlayer) <= attackArc * 0.5f;
         if (!inReach)
-            return idleColour;   // whiffed
+            return HitResult.Ignored;   // whiffed
 
         var attack = new AttackInfo(attackDamage, attackPoiseDamage, attackDirection, false);
-        switch (player.TakeHit(attack, transform))
+        return player.TakeHit(attack, transform);
+    }
+
+    private Color ResultColour(HitResult result)
+    {
+        switch (result)
         {
             case HitResult.Blocked: return blockedColour;
             case HitResult.Parried: return parriedColour;
@@ -357,6 +377,7 @@ public class TrainingDummy : MonoBehaviour, IGuard, IActing
         transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
         uprightRotation = transform.rotation;
         resting = false;   // Refill also fills its stamina
+        reelUntil = 0f;
     }
 
     // ------------------------------------------------------------ Marker
