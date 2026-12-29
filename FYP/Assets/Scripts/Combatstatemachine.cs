@@ -42,6 +42,11 @@ public enum CombatState
 /// The next light attack started inside it deals riposteDamageMultiplier times
 /// its damage, and uses the window up even if it misses or is blocked. A heavy
 /// attack or a roll neither gets the bonus nor uses it up; getting hit loses it.
+/// Feint: pressing block or roll during an attack's Windup cancels it
+/// (TryFeint) and gives back feintRefundShare of its stamina. Block goes up at
+/// once if held (unless still recovering from a missed parry), but that press opens no parry window, so tapping block to
+/// feint is never a missed parry. No new attack can start for feintRecovery.
+/// Feinting a riposte does not give the riposte window back.
 /// Three Animation Events on every attack clip move the state forward:
 ///     ActiveStart  ->  Active
 ///     ActiveEnd    ->  Recovery
@@ -104,6 +109,14 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     [Tooltip("A riposte deals this many times the light attack's damage (GDD section 4: 2). Poise damage is not changed.")]
     [SerializeField] private float riposteDamageMultiplier = 2f;
 
+    [Header("Feint")]
+    [Tooltip("Share of an attack's stamina given back when it is cancelled during its wind-up (GDD section 4: a feint costs half, so 0.5).")]
+    [Range(0f, 1f)]
+    [SerializeField] private float feintRefundShare = 0.5f;
+    [Tooltip("Seconds after a feint before a new attack can start; block, parry and roll work at once (GDD frame data: 0.2). Keep it above the Animator's 0.15 s feint blend, or the cancelled swing's Animation Events could reach the next attack.")]
+    [Min(0.16f)]
+    [SerializeField] private float feintRecovery = 0.2f;
+
     [Header("Reaction variety")]
     [Tooltip("Number of hit-reaction clips in the Animator's HitReact blend tree.")]
     [SerializeField] private int hitVariants = 2;
@@ -130,6 +143,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     private static readonly int AttackLightHash = Animator.StringToHash("AttackLight");
     private static readonly int AttackHeavyHash = Animator.StringToHash("AttackHeavy");
     private static readonly int AttackIndexHash = Animator.StringToHash("AttackIndex");
+    private static readonly int FeintHash = Animator.StringToHash("Feint");
     private static readonly int BlockingHash = Animator.StringToHash("Blocking");
     private static readonly int HitHash = Animator.StringToHash("Hit");
     private static readonly int BlockHitHash = Animator.StringToHash("BlockHit");
@@ -139,6 +153,8 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     private int freeSwingIndex;   // next entry of freeSwingOrder
     private bool attackPressPending;
     private float attackPressStart;
+    private float attackStaminaPaid;    // what the current attack really cost (less than its price if stamina ran out)
+    private float feintRecoveryLeft;    // seconds until an attack can start again after a feint
 
     private Health health;
     private StaminaComponent stamina;
@@ -235,18 +251,24 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
 
         bool dodging = mover != null && mover.IsDodging;
         ReadBlockButton(out bool blockPressed, out bool blockHeld);
+        feintRecoveryLeft = Mathf.Max(0f, feintRecoveryLeft - Time.deltaTime);
+        // A block press that cancels an attack is used up by the feint: the
+        // guard goes up below if it is held, but no parry window opens.
+        if (blockPressed && TryFeint("block"))
+            blockPressed = false;
         UpdateBlock(blockHeld, dodging);
         UpdateParry(blockPressed, blockHeld, dodging);
         if (riposteWindow.Tick(Time.deltaTime) && logStateChanges)
             Debug.Log($"[Combat] {name} riposte window over");
 
-        if (State == CombatState.Idle && !IsBlocking && !dodging)
+        if (State == CombatState.Idle && !IsBlocking && !dodging && feintRecoveryLeft <= 0f)
         {
             UpdateAttackInput();
             return;
         }
 
-        // A press made while blocking, rolling, swinging, stunned or staggered doesn't carry over.
+        // A press made while blocking, rolling, swinging, stunned, staggered or
+        // recovering from a feint doesn't carry over.
         attackPressPending = false;
 
         if (State == CombatState.Idle)
@@ -415,8 +437,8 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     /// Start a light attack. Locked on: from the guard direction. Not locked
     /// on: the next side in freeSwingOrder, so each click shows a different
     /// swing. Inside the riposte window it is a riposte (IsRiposte). Returns
-    /// false if the fighter can't attack right now (busy, blocking or out of
-    /// stamina).
+    /// false if the fighter can't attack right now (busy, blocking, just
+    /// feinted or out of stamina).
     /// </summary>
     public bool TryLightAttack()
     {
@@ -428,6 +450,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         AttackDirection = NextLightDirection();
 
         SetState(CombatState.Windup);
+        animator.ResetTrigger(FeintHash);   // one left over from an earlier feint must not cancel this swing
         animator.SetInteger(AttackIndexHash, (int)AttackDirection);
         animator.SetTrigger(AttackLightHash);
         return true;
@@ -447,7 +470,30 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         AttackDirection = Guard;
 
         SetState(CombatState.Windup);
+        animator.ResetTrigger(FeintHash);
         animator.SetTrigger(AttackHeavyHash);
+        return true;
+    }
+
+    /// <summary>
+    /// Feint (GDD section 4): cancel the current attack during its wind-up and
+    /// give back feintRefundShare of the stamina it cost. Called for a block
+    /// press here and for a roll by PlayerController; 'into' is only for the
+    /// log. Returns false (nothing changes) if no attack is winding up.
+    /// </summary>
+    public bool TryFeint(string into)
+    {
+        if (State != CombatState.Windup)
+            return false;
+
+        CancelAttack();
+        animator.SetTrigger(FeintHash);
+        feintRecoveryLeft = feintRecovery;
+        if (logStateChanges)
+            Debug.Log($"[Combat] {name} FEINT into {into}");
+        if (stamina != null)
+            stamina.GiveBack(attackStaminaPaid * feintRefundShare, "feint");
+        SetState(CombatState.Idle);
         return true;
     }
 
@@ -464,12 +510,20 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         return next;
     }
 
-    // Checks the state, then pays the stamina (nothing is spent if refused).
+    // Checks the state, then pays the stamina (nothing is spent if refused)
+    // and remembers what was paid, for a feint's refund.
     private bool CanStartAttack(float cost, string what)
     {
-        if (State != CombatState.Idle || IsBlocking)
+        if (State != CombatState.Idle || IsBlocking || feintRecoveryLeft > 0f)
             return false;
-        return stamina == null || stamina.TrySpend(cost, what);
+        if (stamina == null)
+            return true;
+
+        float before = stamina.Current;
+        if (!stamina.TrySpend(cost, what))
+            return false;
+        attackStaminaPaid = before - stamina.Current;
+        return true;
     }
 
     // ---- Getting hit ----
@@ -530,7 +584,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         SetState(CombatState.Idle);
     }
 
-    // Drop any queued attack trigger so it can't fire after the stun.
+    // Drop any queued attack trigger so it can't fire after the stun or feint.
     private void CancelAttack()
     {
         animator.ResetTrigger(AttackLightHash);

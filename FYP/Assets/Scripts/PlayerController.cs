@@ -22,7 +22,8 @@ using UnityEngine.Serialization;
 /// - Space rolls in the direction you are pressing: relative to the camera,
 ///   or relative to the target while locked on (forward if nothing is pressed).
 ///   A roll costs rollStaminaCost (StaminaComponent, if present) and is
-///   refused when stamina is empty.
+///   refused when stamina is empty. Rolling during an attack's wind-up
+///   cancels the attack (a feint, CombatStateMachine.TryFeint).
 /// - While blocking (right mouse, handled by CombatStateMachine) you can turn
 ///   (towards the direction you press) but not walk. You can roll out of a block.
 /// - The mouse cursor is locked to the game window. Esc frees it, click to lock again.
@@ -249,7 +250,9 @@ public class PlayerController : MonoBehaviour
         // ---- Roll ----
         if (rolling)
             UpdateRoll();
-        else if (IsRollPressed() && !IsAttacking && controller.isGrounded
+        else if (IsRollPressed() && controller.isGrounded
+                 // Rolling out of a wind-up is a feint. Keep it before TrySpend: its refund can pay for the roll.
+                 && (!IsAttacking || combat.TryFeint("roll"))
                  && (stamina == null || stamina.TrySpend(rollStaminaCost, "roll")))
             StartRoll(input);
 

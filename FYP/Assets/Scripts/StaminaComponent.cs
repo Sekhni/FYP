@@ -8,6 +8,8 @@ using UnityEngine;
 ///     empty (CombatStateMachine, PlayerController, TrainingDummy).
 ///   - Blocks (decided by Health / DefenceRules) and missed parries
 ///     (CombatStateMachine) pay with Spend, which is never refused.
+///   - A feint returns part of its attack's cost with GiveBack
+///     (CombatStateMachine).
 ///   - Stamina only comes back while the fighter isn't acting (IActing on
 ///     the same object: CombatStateMachine or TrainingDummy), so attacking,
 ///     blocking or rolling holds it where it is.
@@ -64,6 +66,16 @@ public class StaminaComponent : MonoBehaviour
         bool wasEmpty = Pool.IsEmpty;
         Pool.Spend(cost);
         Report(cost, reason, wasEmpty);
+    }
+
+    /// <summary>Return part of what an action cost (a feint). Doesn't restart the regen delay.</summary>
+    public void GiveBack(float amount, string reason)
+    {
+        if (amount <= 0f)
+            return;
+        Pool.GiveBack(amount);
+        if (logChanges)
+            Debug.Log($"[Stamina] {name}: +{amount:0.#} ({reason}) -> {Pool.Current:0}/{Pool.Max:0}");
     }
 
     public void Refill()

@@ -182,6 +182,37 @@ public class CombatRulesTests
         Assert.AreEqual(100f, s.Current, Tol);
     }
 
+    [Test]
+    public void Stamina_GiveBackReturnsPartOfACost()
+    {
+        var s = new StaminaPool(100f, 15f, 0.8f);
+        s.Spend(30f);
+        s.GiveBack(15f);
+        Assert.AreEqual(85f, s.Current, Tol);
+    }
+
+    [Test]
+    public void Stamina_GiveBackStopsAtMaxAndIgnoresNegativeAmounts()
+    {
+        var s = new StaminaPool(100f, 15f, 0.8f);
+        s.Spend(5f);
+        s.GiveBack(-10f);
+        Assert.AreEqual(95f, s.Current, Tol);
+        s.GiveBack(50f);
+        Assert.AreEqual(100f, s.Current, Tol);
+    }
+
+    [Test]
+    public void Stamina_GiveBackDoesNotRestartTheDelay()
+    {
+        var s = new StaminaPool(100f, 15f, 0.8f);
+        s.Spend(50f);
+        s.Tick(0.8f);
+        s.GiveBack(10f);
+        s.Tick(1f);
+        Assert.AreEqual(75f, s.Current, Tol);
+    }
+
     // ------------------------------------------------------------ PoisePool
 
     [Test]

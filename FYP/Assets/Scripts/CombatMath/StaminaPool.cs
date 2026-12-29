@@ -49,6 +49,14 @@ public sealed class StaminaPool
         sinceSpend = 0f;
     }
 
+    /// <summary>Return part of an earlier cost (a feint), stopping at Max. Doesn't restart the regen delay.</summary>
+    public void GiveBack(float amount)
+    {
+        if (amount <= 0f)
+            return;
+        Current = Mathf.Min(Max, Current + amount);
+    }
+
     /// <summary>
     /// Advance time by 'deltaTime' seconds. 'canRegenerate' is false while
     /// the fighter is acting (attacking, blocking, rolling, stunned or

@@ -22,6 +22,8 @@ using UnityEngine;
 ///    sword tip moves fastest (measured: tip speed above ~15 m/s).
 /// 3. Hit reactions: HitReact plays one of two clips (HitVariant) and
 ///    BlockImpact one of two (BlockHitVariant); CombatStateMachine picks.
+/// 4. Feints: every attack state can be left early on the Feint trigger, to
+///    BlockRaise if Blocking is set, else to Locomotion.
 ///
 /// This file must stay inside a folder called "Editor".
 /// </summary>
@@ -64,6 +66,7 @@ public static class AnimationVarietySetup
         ("Attack_Light_Top",   Anim + "sword and shield slash.fbx",     0.35f, 0.48f, 0.70f),
     };
     private const float LightAttackSpeed = 1.5f;   // playback speed of the light swing states
+    private const float FeintBlend = 0.15f;        // seconds from a cancelled wind-up to the block or idle; keep below CombatStateMachine's feintRecovery
     private const float HeavyAttackSpeed = 1.2f;   // the heavy swing plays slower than before (1.5)
 
     private static readonly string[] HitClips =
@@ -106,17 +109,19 @@ public static class AnimationVarietySetup
         AddParameter(controller, "BlockHitVariant", AnimatorControllerParameterType.Float);
         AddParameter(controller, "AttackIndex", AnimatorControllerParameterType.Int);
         AddParameter(controller, "AttackHeavy", AnimatorControllerParameterType.Trigger);
+        AddParameter(controller, "Feint", AnimatorControllerParameterType.Trigger);
 
         AnimatorStateMachine sm = controller.layers[0].stateMachine;
         SetUpIdle(controller, sm);
         SetUpAttacks(controller, sm);
+        SetUpFeints(sm);
         SetUpVariants(controller, FindState(sm, "HitReact"), "Hit Variants", "HitVariant", HitClips);
         SetUpVariants(controller, FindState(sm, "BlockImpact"), "Block Hit Variants", "BlockHitVariant", BlockHitClips);
 
         EditorUtility.SetDirty(controller);
         AssetDatabase.SaveAssets();
         Undo.ClearUndo(controller);
-        Debug.Log("Animation variety set up (see any warnings above): idles, light swings Left / Right / Top + heavy (hold attack), hit and block reactions. " +
+        Debug.Log("Animation variety set up (see any warnings above): idles, light swings Left / Right / Top + heavy (hold attack), feints, hit and block reactions. " +
                   "(Asset changes are saved to disk and can't be undone with Ctrl+Z.)");
     }
 
@@ -176,7 +181,7 @@ public static class AnimationVarietySetup
         // Exit timing copied from the heavy state's transition back to Locomotion.
         float exitDuration = 0.2f;
         foreach (AnimatorStateTransition t in heavy.transitions)
-            if (t.destinationState == locomotion)
+            if (t.destinationState == locomotion && t.hasExitTime)   // not the feint transition
                 exitDuration = t.duration;
 
         for (int i = 0; i < LightAttacks.Length; i++)
@@ -197,7 +202,7 @@ public static class AnimationVarietySetup
                 existing.name = LightAttacks[i].state;
                 existing.motion = clip;
                 foreach (AnimatorStateTransition t in existing.transitions)
-                    if (t.destinationState == locomotion)
+                    if (t.destinationState == locomotion && t.hasExitTime)
                         t.exitTime = LightAttacks[i].done;
                 continue;
             }
@@ -219,6 +224,52 @@ public static class AnimationVarietySetup
             exit.exitTime = LightAttacks[i].done;
             exit.duration = exitDuration;
         }
+    }
+
+    // Feint transitions out of every attack state. The one to BlockRaise comes
+    // first, so it wins while block is held. (A roll needs none: Dodge is an
+    // Any State transition.)
+    private static void SetUpFeints(AnimatorStateMachine sm)
+    {
+        AnimatorState locomotion = FindState(sm, "Locomotion");
+        AnimatorState blockRaise = FindState(sm, "BlockRaise");
+        if (locomotion == null || blockRaise == null)
+        {
+            Debug.LogWarning("Set Up Animation Variety: expected 'Locomotion' and 'BlockRaise' states for feints.");
+            return;
+        }
+
+        foreach (ChildAnimatorState child in sm.states)
+        {
+            if (child.state.tag != "Attack" || RefreshFeint(child.state))
+                continue;
+            AddFeint(child.state, blockRaise).AddCondition(AnimatorConditionMode.If, 0f, "Blocking");
+            AddFeint(child.state, locomotion);
+        }
+    }
+
+    // Sets the blend time of feint transitions that are already there. Returns false if there are none.
+    private static bool RefreshFeint(AnimatorState state)
+    {
+        bool found = false;
+        foreach (AnimatorStateTransition t in state.transitions)
+            foreach (AnimatorCondition c in t.conditions)
+                if (c.parameter == "Feint")
+                {
+                    t.duration = FeintBlend;
+                    found = true;
+                }
+        return found;
+    }
+
+    private static AnimatorStateTransition AddFeint(AnimatorState from, AnimatorState to)
+    {
+        AnimatorStateTransition t = from.AddTransition(to);
+        t.AddCondition(AnimatorConditionMode.If, 0f, "Feint");
+        t.hasExitTime = false;
+        t.hasFixedDuration = true;
+        t.duration = FeintBlend;
+        return t;
     }
 
     private static void AddAttackEvents(string path, float start, float end, float done)
