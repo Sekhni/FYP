@@ -35,7 +35,7 @@ using UnityEngine;
 /// Tools > Blade and Reflex > Add Training Dummy.
 /// </summary>
 [RequireComponent(typeof(Health))]
-public class TrainingDummy : MonoBehaviour, IGuard, IActing
+public class TrainingDummy : MonoBehaviour, IGuard, IActing, IAttacker
 {
     [Header("Attacking")]
     [SerializeField] private bool attacks = true;

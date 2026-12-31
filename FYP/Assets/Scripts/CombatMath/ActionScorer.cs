@@ -134,10 +134,10 @@ public class ActionScorer
     private const float TieMargin = 1e-4f;
 
     [Header("Range")]
-    [Tooltip("The enemy can attack or feint within this distance (metres).")]
-    [Min(0f)] public float attackRange = 2.5f;
-    [Tooltip("The player's attacks are a threat within this distance. Longer than attackRange, because attacks step forward.")]
-    [Min(0f)] public float threatRange = 3.5f;
+    [Tooltip("The enemy can attack or feint within this distance, in metres centre to centre. Light attacks land from up to about 1.5 m (measured in play).")]
+    [Min(0f)] public float attackRange = 1.5f;
+    [Tooltip("The player's attacks are a threat within this distance. Longer than attackRange, because the heavy attack lunges about 1 m.")]
+    [Min(0f)] public float threatRange = 2.5f;
     [Tooltip("Backing away is only worth it when the player is closer than this.")]
     [Min(0f)] public float safeRange = 5f;
     [Tooltip("The player must be within this many degrees of straight ahead to be attacked, blocked or parried.")]

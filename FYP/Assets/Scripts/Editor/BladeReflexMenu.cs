@@ -3,11 +3,17 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 
 /// <summary>
-/// Adds four items to the Unity menu under "Tools > Blade and Reflex":
+/// Adds five items to the Unity menu under "Tools > Blade and Reflex":
 ///
 /// "Add Training Dummy" builds a dummy 3 m in front of the Player and makes
 /// sure the Player has a Health component. The dummy gets a HitBody so the
 /// blade can hit it, and stamina and poise.
+///
+/// "Add Enemy" copies the Player (rig, sword, body capsules and combat
+/// values) and swaps its PlayerController for an EnemyController and an
+/// EnemyDrill, 8 m to the Player's right (further enemies stand beside the
+/// first). Set the Player up first (the other
+/// items), and add a new enemy after changing the Player's values.
 ///
 /// "Set Up HUD" adds a "Combat HUD" object with a CombatHud (the health,
 /// stamina and poise bars, the lock-on reticle and the guard indicator).
@@ -26,6 +32,8 @@ using UnityEngine;
 public static class BladeReflexMenu
 {
     private const string SwordBoneName = "Sword_joint";   // mixamorig:Sword_joint on the Paladin rig
+    private const string EnemyMaterialPath = "Assets/Materials/Enemy.mat";
+    private const float EnemyDistance = 8f;   // metres; duels start about 8 m apart (GDD section 6)
 
     [MenuItem("Tools/Blade and Reflex/Add Training Dummy")]
     private static void AddTrainingDummy()
@@ -88,6 +96,89 @@ public static class BladeReflexMenu
             : "Training Dummy added at (0, 0, 3). No PlayerController found in the scene.");
         if (player != null && player.GetComponent<HitCalculator>() == null)
             Debug.Log("The Player can't hit the dummy yet: run Tools > Blade and Reflex > Set Up Hit Detection.");
+    }
+
+    [MenuItem("Tools/Blade and Reflex/Add Enemy")]
+    private static void AddEnemy()
+    {
+        PlayerController player = Object.FindAnyObjectByType<PlayerController>();
+        if (player == null || player.GetComponent<CombatStateMachine>() == null
+            || player.GetComponent<Health>() == null || player.GetComponent<HitCalculator>() == null)
+        {
+            Debug.LogWarning("Add Enemy: it copies the Player, which must be in the scene and set up first " +
+                             "(Health, CombatStateMachine, HitCalculator).");
+            return;
+        }
+
+        Undo.IncrementCurrentGroup();
+        Undo.SetCurrentGroupName("Add Enemy");
+        int undoGroup = Undo.GetCurrentGroup();
+
+        // Duplicating keeps the link to the model and points the bones at the copy.
+        GameObject enemy = GameObjectUtility.DuplicateGameObject(player.gameObject);
+        enemy.name = GameObjectUtility.GetUniqueNameForSibling(null, "Enemy");
+        enemy.tag = "Untagged";
+        Transform p = player.transform;
+        // 2 m further along for each enemy already there, so they don't overlap.
+        int others = Object.FindObjectsByType<EnemyController>(FindObjectsInactive.Include).Length;
+        enemy.transform.SetPositionAndRotation(p.position + p.right * EnemyDistance + p.forward * (2f * others),
+                                               Quaternion.LookRotation(-p.right, Vector3.up));
+
+        Undo.DestroyObjectImmediate(enemy.GetComponent<PlayerController>());
+        CopySharedMovement(player, Undo.AddComponent<EnemyController>(enemy));
+        Undo.AddComponent<EnemyDrill>(enemy);
+
+        var health = new SerializedObject(enemy.GetComponent<Health>());
+        health.FindProperty("displayName").stringValue = "Enemy";
+        health.ApplyModifiedProperties();
+
+        // Its attacks run on Animation Events and its blade follows its bones,
+        // so it must keep animating while the camera looks away.
+        Animator animator = enemy.GetComponentInChildren<Animator>();
+        animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+
+        Material material = EnemyMaterial(enemy);
+        if (material != null)
+            foreach (Renderer r in enemy.GetComponentsInChildren<Renderer>())
+                r.sharedMaterial = material;
+
+        Selection.activeGameObject = enemy;
+        EditorSceneManager.MarkSceneDirty(enemy.scene);
+        Undo.CollapseUndoOperations(undoGroup);
+        Debug.Log($"{enemy.name} added {EnemyDistance} m to the Player's right. Save the scene to keep it.");
+    }
+
+    // Copy the values both controllers have (the FighterController fields:
+    // speeds, attack steps, idle variety), but not the Animator reference.
+    private static void CopySharedMovement(PlayerController from, EnemyController to)
+    {
+        var source = new SerializedObject(from);
+        var copy = new SerializedObject(to);
+        SerializedProperty property = source.GetIterator();
+        for (bool more = property.NextVisible(true); more; more = property.NextVisible(false))
+        {
+            if (property.name != "m_Script" && property.name != "animator" && copy.FindProperty(property.name) != null)
+                copy.CopyFromSerializedProperty(property);
+        }
+        copy.ApplyModifiedProperties();
+    }
+
+    // The Paladin's material, tinted red so the enemy is easy to tell from
+    // the player. Made once and then reused.
+    private static Material EnemyMaterial(GameObject enemy)
+    {
+        var material = AssetDatabase.LoadAssetAtPath<Material>(EnemyMaterialPath);
+        if (material != null)
+            return material;
+
+        Renderer source = enemy.GetComponentInChildren<Renderer>();
+        if (source == null || source.sharedMaterial == null)
+            return null;
+        material = new Material(source.sharedMaterial) { color = new Color(1f, 0.45f, 0.4f) };
+        if (!AssetDatabase.IsValidFolder("Assets/Materials"))
+            AssetDatabase.CreateFolder("Assets", "Materials");
+        AssetDatabase.CreateAsset(material, EnemyMaterialPath);
+        return material;
     }
 
     [MenuItem("Tools/Blade and Reflex/Set Up Hit Detection")]

@@ -17,7 +17,7 @@ using UnityEngine.UI;
 ///                  side (block there). A red dot = the enemy's guard covers
 ///                  that side (attacking from there is blocked).
 /// Reads PlayerController, Health, StaminaComponent, PoiseComponent and the
-/// target's IGuard / TrainingDummy; it changes nothing in the game.
+/// target's IGuard / IAttacker; it changes nothing in the game.
 /// Add it with Tools > Blade and Reflex > Set Up HUD.
 /// </summary>
 public class CombatHud : MonoBehaviour
@@ -178,9 +178,9 @@ public class CombatHud : MonoBehaviour
         // player's right, so enemy directions are mirrored (GuardMath).
         GameObject target = player.LockTarget.gameObject;
         IGuard enemyGuard = target.GetComponentInParent<IGuard>();
-        TrainingDummy dummy = target.GetComponentInParent<TrainingDummy>();
-        bool incoming = dummy != null && dummy.IsWindingUp;
-        GuardDirection incomingSide = incoming ? GuardMath.Mirror(dummy.AttackDirection) : GuardDirection.Top;
+        IAttacker attacker = target.GetComponentInParent<IAttacker>();
+        bool incoming = attacker != null && attacker.IsWindingUp;
+        GuardDirection incomingSide = incoming ? GuardMath.Mirror(attacker.AttackDirection) : GuardDirection.Top;
         bool enemyBlocking = enemyGuard != null && enemyGuard.IsBlocking;
         GuardDirection blockedSide = enemyBlocking ? GuardMath.Mirror(enemyGuard.Guard) : GuardDirection.Top;
 

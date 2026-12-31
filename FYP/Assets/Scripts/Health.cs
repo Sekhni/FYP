@@ -3,11 +3,11 @@ using UnityEngine;
 using UnityEngine.Serialization;
 
 /// <summary>
-/// Health for anything that can be hit (the player and the training dummy),
+/// Health for anything that can be hit (the player, the enemies and the training dummy),
 /// and the place where an incoming attack is resolved. Call TakeHit with the
 /// attack; DefenceRules (CombatMath, unit tested) decides the result from
 /// the defender's state, read from components on the same GameObject:
-///   rolling        PlayerController.IsDodging
+///   rolling        FighterController.IsDodging
 ///   guard          IGuard (CombatStateMachine or TrainingDummy): IsBlocking
 ///                  and Guard direction; only covers attackers within blockArc
 ///   stamina        StaminaComponent (none = blocks never break)
@@ -44,7 +44,7 @@ public class Health : MonoBehaviour
 
     private IGuard guard;
     private IParry parry;
-    private PlayerController mover;
+    private FighterController fighter;
     private StaminaComponent stamina;
     private PoiseComponent poise;
     private float deadTimer;
@@ -69,7 +69,7 @@ public class Health : MonoBehaviour
         Current = maxHealth;
         guard = GetComponent<IGuard>();
         parry = GetComponent<IParry>();
-        mover = GetComponent<PlayerController>();
+        fighter = GetComponent<FighterController>();
         stamina = GetComponent<StaminaComponent>();
         poise = GetComponent<PoiseComponent>();
     }
@@ -93,7 +93,7 @@ public class Health : MonoBehaviour
         var defender = new DefenderState
         {
             IsDead = IsDead,
-            IsDodging = mover != null && mover.IsDodging,
+            IsDodging = fighter != null && fighter.IsDodging,
             IsBlocking = guard != null && guard.IsBlocking,
             AttackerInFront = IsInFront(attacker),
             Guard = guard != null ? guard.Guard : GuardDirection.Top,

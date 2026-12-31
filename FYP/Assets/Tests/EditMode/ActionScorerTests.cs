@@ -30,7 +30,7 @@ public class ActionScorerTests
             PlayerStance = stance,
             PlayerGuard = GuardDirection.Top,
             PlayerAttackSide = GuardDirection.Left,
-            Distance = 2f
+            Distance = 1.2f
         };
     }
 
@@ -154,8 +154,8 @@ public class ActionScorerTests
         Assert.AreEqual(EnemyAction.Parry, Choose(s).Action);
     }
 
-    [TestCase(2.5f, true)]
-    [TestCase(2.6f, false)]
+    [TestCase(1.5f, true)]
+    [TestCase(1.6f, false)]
     public void AttacksOnlyWithinAttackRange(float distance, bool canAttack)
     {
         CombatSituation s = Fresh();
@@ -164,8 +164,8 @@ public class ActionScorerTests
         Assert.AreEqual(canAttack, Score(EnemyAction.Feint, s) > 0f);
     }
 
-    [TestCase(3.5f, true)]
-    [TestCase(3.6f, false)]
+    [TestCase(2.5f, true)]
+    [TestCase(2.6f, false)]
     public void DefendsWithinThreatRange(float distance, bool threatened)
     {
         CombatSituation s = Fresh(PlayerStance.WindingUp);
@@ -192,7 +192,7 @@ public class ActionScorerTests
         personality.blockWeight = 3f;
         Repeat(3, ActionKind.LightAttack, GuardDirection.Left);
         CombatSituation s = Fresh(stance);
-        s.Distance = 3f;
+        s.Distance = 2f;
         s.OwnHealth = 0.4f;
         Assert.AreEqual(EnemyAction.Wait, Choose(s).Action);
     }

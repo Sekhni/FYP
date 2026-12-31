@@ -1,10 +1,10 @@
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.Serialization;
 
 /// <summary>
-/// Player movement and lock-on for Blade & Reflex.
+/// Player movement, lock-on and input for Blade & Reflex. CombatStateMachine
+/// reads the block and attack buttons and the guard direction from here.
 /// - W A S D (gamepad: left stick, analogue) move relative to the camera, and
 ///   the player turns to face the way they are moving (GDD section 3
 ///   controls). The mouse / right stick turn the camera (LockOnCamera), not
@@ -27,48 +27,18 @@ using UnityEngine.Serialization;
 /// - While blocking (right mouse, handled by CombatStateMachine) you can turn
 ///   (towards the direction you press) but not walk. You can roll out of a block.
 /// - The mouse cursor is locked to the game window. Esc frees it, click to lock again.
-/// - Speed builds up and falls off over a short time, so movement feels weighty
-///   instead of snapping on and off.
-/// - The Animator's "MoveX" / "MoveZ" floats are the real ground velocity in
-///   metres per second, sideways and forwards relative to the player. The
-///   Locomotion 2D blend tree places each clip at the speed it actually
-///   travels (walk 1.43 forward, run 3.95, back 1.09, strafe 1.19 right /
-///   1.05 left), so the feet don't slide. "Speed" (overall ground speed) is
-///   also set, but no Animator state uses it at the moment.
-/// - No root motion is used anywhere. Rolls and attacks are moved by this
-///   script: each frame it reads how far through its animation the player is
-///   (Animator normalizedTime, which already includes the state's playback
-///   speed) and moves the matching share of rollDistance or the attack
-///   distance (lightAttackDistance or heavyAttackDistance).
-///   So the movement always lasts exactly as long as the animation plays,
-///   even if you change the clip or its speed. The progress curves describe
-///   how the distance is spread over the animation (measured from the clips).
+/// - Speeding up, gravity, the Animator's movement values and the attack step
+///   are shared with the enemies (FighterController).
+/// - No root motion is used anywhere. The roll is moved by this script: each
+///   frame it reads how far through its animation the player is (Animator
+///   normalizedTime, which already includes the state's playback speed) and
+///   moves the matching share of rollDistance. So the movement always lasts
+///   exactly as long as the animation plays, even if you change the clip or
+///   its speed. rollProgress describes how the distance is spread over the
+///   animation (measured from the clip).
 /// </summary>
-[RequireComponent(typeof(CharacterController))]
-public class PlayerController : MonoBehaviour
+public class PlayerController : FighterController
 {
-    [Header("Movement (match the clip speeds to avoid foot sliding)")]
-    [Tooltip("Metres per second. The Walk clip travels at about 1.43 m/s.")]
-    [SerializeField] private float walkSpeed = 1.43f;
-    [Tooltip("Metres per second. The Run clip travels at about 3.95 m/s.")]
-    [SerializeField] private float runSpeed = 3.95f;
-    [Tooltip("How quickly the player reaches full speed, in seconds.")]
-    [SerializeField] private float accelerationTime = 0.15f;
-    [Tooltip("How quickly the player stops, in seconds.")]
-    [SerializeField] private float decelerationTime = 0.1f;
-    [SerializeField] private float gravity = -20f;
-
-    [Header("Attacks")]
-    [Tooltip("Metres each light swing steps forward (it leaves the swing at ~0.7 of the clip, so about 93% of this is covered). The light clips swing in place, so keep this small. 0 = attack in place.")]
-    [SerializeField] private float lightAttackDistance = 0.3f;
-    [Tooltip("Metres the heavy attack lunges forward over the whole swing. 0 = attack in place.")]
-    [FormerlySerializedAs("attackDistance")]
-    [SerializeField] private float heavyAttackDistance = 1f;
-    [Tooltip("How the attack distance is spread over the swing (x = animation progress 0-1, y = share of distance 0-1). Shared by the light and heavy attacks; the default is measured from the heavy attack clip.")]
-    [SerializeField] private AnimationCurve attackProgress = new AnimationCurve(
-        new Keyframe(0f, 0f), new Keyframe(0.23f, 0.17f), new Keyframe(0.40f, 0.51f),
-        new Keyframe(0.52f, 0.68f), new Keyframe(0.72f, 0.94f), new Keyframe(1f, 1f));
-
     [Header("Roll (Space)")]
     [Tooltip("Metres travelled by one roll.")]
     [SerializeField] private float rollDistance = 3.6f;
@@ -110,68 +80,33 @@ public class PlayerController : MonoBehaviour
     [SerializeField] private float lockPointHeight = 1.2f;
     [Tooltip("Sideways speed while locked on, in metres per second. The strafe clips travel at 1.05-1.19 m/s.")]
     [SerializeField] private float strafeSpeed = 1.1f;
-    [Tooltip("Backward walking speed while locked on, as a fraction of walk speed. No running backward. " +
-             "The walk-back clip travels at about 1.09 m/s (0.76 of walk speed).")]
-    [Range(0.3f, 1f)]
-    [SerializeField] private float backwardSpeedFactor = 0.8f;
     [Tooltip("Degrees per second the player turns to keep facing the target.")]
     [SerializeField] private float lockTurnSpeed = 540f;
-
-    [Header("Idle variety")]
-    [Tooltip("Number of idle clips in the Animator's 'Idle Variants' blend tree.")]
-    [SerializeField] private int idleVariants = 4;
-    [Tooltip("Shortest and longest time, in seconds, standing still before the idle changes.")]
-    [SerializeField] private Vector2 idleChangeInterval = new Vector2(6f, 12f);
-    [Tooltip("Seconds the cross-fade to the next idle takes (roughly).")]
-    [SerializeField] private float idleBlendTime = 0.6f;
 
     [Header("Input")]
     [Tooltip("Gamepad stick values below this are ignored.")]
     [SerializeField] private float stickDeadZone = 0.15f;
 
-    [Header("References (auto-filled if left empty)")]
-    [SerializeField] private Animator animator;
-
-    private static readonly int SpeedHash = Animator.StringToHash("Speed");
-    private static readonly int MoveXHash = Animator.StringToHash("MoveX");
-    private static readonly int MoveZHash = Animator.StringToHash("MoveZ");
     private static readonly int DodgeHash = Animator.StringToHash("Dodge");
-    private static readonly int IdleVariantHash = Animator.StringToHash("IdleVariant");
 
-    private int idleVariant;
-    private float idleTimer;
     private int cursorLockedFrame = -1;
 
-    private CharacterController controller;
-    private CombatStateMachine combat;
     private StaminaComponent stamina;
+    private GuardDirection guard;
     private Vector2 flickSum;      // mouse movement in the current flick
     private float flickAge;        // seconds since the current flick started
-    private Vector3 horizontalVelocity;
-    private Vector3 velocitySmoothing;
-    private float verticalVelocity;
-    private float yaw;
     private bool rolling;
     private bool rollStarted;     // the Dodge animation has begun
     private float rollElapsed;
     private float rollLastProgress;
-    private float attackLastTime;
-    private float attackLastProgress;
 
     // Target choice: one metre of distance counts as much as this many degrees off the view centre.
     private const float DegreesPerMetre = 2f;
 
     private const string RollTag = "Dodge";     // tag on the Dodge state in PlayerAnimator
-    private const string AttackTag = "Attack";  // tag on every attack state (Attack_Light_Left / _Right / _Top, Attack_Heavy)
-
-    /// <summary>Current horizontal speed in metres per second.</summary>
-    public float CurrentSpeed => horizontalVelocity.magnitude;
 
     /// <summary>True while a roll is playing.</summary>
-    public bool IsDodging => rolling;
-
-    /// <summary>True while running (faster than walking pace). Running costs no stamina, but stamina doesn't regenerate meanwhile.</summary>
-    public bool IsRunning => horizontalVelocity.sqrMagnitude > walkSpeed * walkSpeed * 1.1f * 1.1f;
+    public override bool IsDodging => rolling;
 
     /// <summary>The body the player is locked on to, or null.</summary>
     public HitBody LockTarget { get; private set; }
@@ -201,26 +136,33 @@ public class PlayerController : MonoBehaviour
     /// The guard direction (GDD section 3): which side blocks cover and which
     /// side attacks come from. Changed only while locked on.
     /// </summary>
-    public GuardDirection Guard { get; private set; }
+    public override GuardDirection Guard => guard;
 
-    private bool IsAttacking => combat != null && !combat.CanMove;
-    private bool IsBlocking => combat != null && combat.IsBlocking;
+    /// <summary>The guard is only chosen while locked on; otherwise light attacks take turns.</summary>
+    public override bool AimsAttacks => IsLockedOn;
 
-    private void Awake()
+    // Block / parry button: right mouse button or the gamepad's left bumper.
+    public override bool BlockPressed =>
+        (Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame)
+        || (Gamepad.current != null && Gamepad.current.leftShoulder.wasPressedThisFrame);
+    public override bool BlockHeld =>
+        (Mouse.current != null && Mouse.current.rightButton.isPressed)
+        || (Gamepad.current != null && Gamepad.current.leftShoulder.isPressed);
+
+    // Attack button: left mouse button or the gamepad's West button. A click
+    // that only takes back the mouse cursor is not an attack.
+    public override bool AttackPressed =>
+        (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame && !IsClickForCursor)
+        || (Gamepad.current != null && Gamepad.current.buttonWest.wasPressedThisFrame);
+    public override bool AttackHeld =>
+        (Mouse.current != null && Mouse.current.leftButton.isPressed)
+        || (Gamepad.current != null && Gamepad.current.buttonWest.isPressed);
+
+    protected override void Awake()
     {
-        controller = GetComponent<CharacterController>();
-        combat = GetComponent<CombatStateMachine>();
+        base.Awake();
         stamina = GetComponent<StaminaComponent>();
-        Guard = startGuard;
-
-        if (animator == null)
-            animator = GetComponentInChildren<Animator>();
-
-        yaw = transform.eulerAngles.y;
-
-        // All movement comes from this script, never from the clips.
-        if (animator != null)
-            animator.applyRootMotion = false;
+        guard = startGuard;
     }
 
     private void Start()
@@ -252,7 +194,7 @@ public class PlayerController : MonoBehaviour
             UpdateRoll();
         else if (IsRollPressed() && controller.isGrounded
                  // Rolling out of a wind-up is a feint. Keep it before TrySpend: its refund can pay for the roll.
-                 && (!IsAttacking || combat.TryFeint("roll"))
+                 && (!IsBusy || combat.TryFeint("roll"))
                  && (stamina == null || stamina.TrySpend(rollStaminaCost, "roll")))
             StartRoll(input);
 
@@ -261,24 +203,12 @@ public class PlayerController : MonoBehaviour
 
         // ---- Turn (not mid-attack or mid-roll: you commit to it) ----
         // Free: turn to face the way you are moving. Locked on: face the target.
-        if (!IsAttacking && !IsDodging)
+        if (!IsBusy && !IsDodging)
         {
             if (IsLockedOn)
-            {
-                Vector3 toTarget = LockTarget.transform.position - transform.position;
-                toTarget.y = 0f;
-                if (toTarget.sqrMagnitude > 0.0001f)
-                {
-                    float targetYaw = Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg;
-                    yaw = Mathf.MoveTowardsAngle(yaw, targetYaw, lockTurnSpeed * Time.deltaTime);
-                }
-            }
-            else if (moveDir.sqrMagnitude > 0.0001f)
-            {
-                float targetYaw = Mathf.Atan2(moveDir.x, moveDir.z) * Mathf.Rad2Deg;
-                yaw = Mathf.MoveTowardsAngle(yaw, targetYaw, freeTurnSpeed * Time.deltaTime);
-            }
-            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                TurnTowards(LockTarget.transform.position - transform.position, lockTurnSpeed);
+            else
+                TurnTowards(moveDir, freeTurnSpeed);
         }
 
         // ---- Horizontal movement ----
@@ -304,65 +234,7 @@ public class PlayerController : MonoBehaviour
             targetVelocity = moveDir * ((IsRunHeld() ? runSpeed : walkSpeed) * facing);
         }
 
-        if (IsAttacking || IsDodging || IsBlocking)
-        {
-            // Stop at once: rolls and attacks have their own timed movement,
-            // and blocking holds you in place.
-            targetVelocity = Vector3.zero;
-            horizontalVelocity = Vector3.zero;
-            velocitySmoothing = Vector3.zero;
-        }
-        else
-        {
-            bool speedingUp = targetVelocity.sqrMagnitude > horizontalVelocity.sqrMagnitude;
-            float smoothTime = speedingUp ? accelerationTime : decelerationTime;
-            horizontalVelocity = Vector3.SmoothDamp(
-                horizontalVelocity, targetVelocity, ref velocitySmoothing, smoothTime);
-        }
-
-        // ---- Gravity ----
-        if (controller.isGrounded && verticalVelocity < 0f)
-            verticalVelocity = -2f;
-        verticalVelocity += gravity * Time.deltaTime;
-
-        Vector3 velocity = horizontalVelocity;
-        velocity.y = verticalVelocity;
-        controller.Move(velocity * Time.deltaTime);
-
-        // ---- Drive the animator with the real ground velocity ----
-        if (animator != null)
-        {
-            Vector3 local = transform.InverseTransformDirection(horizontalVelocity);
-            animator.SetFloat(SpeedHash, horizontalVelocity.magnitude, 0.05f, Time.deltaTime);
-            animator.SetFloat(MoveXHash, local.x, 0.05f, Time.deltaTime);
-            animator.SetFloat(MoveZHash, local.z, 0.05f, Time.deltaTime);
-            UpdateIdleVariant();
-        }
-    }
-
-    // While standing still, every few seconds drift to a neighbouring idle
-    // clip (the 1D 'Idle Variants' blend tree cross-fades between neighbours).
-    private void UpdateIdleVariant()
-    {
-        bool standingStill = horizontalVelocity.sqrMagnitude < 0.01f && !IsAttacking && !IsDodging && !IsBlocking;
-        if (standingStill && idleVariants > 1)
-        {
-            idleTimer -= Time.deltaTime;
-            if (idleTimer <= 0f)
-            {
-                int step = UnityEngine.Random.value < 0.5f ? -1 : 1;
-                if (idleVariant + step < 0 || idleVariant + step >= idleVariants)
-                    step = -step;
-                idleVariant += step;
-                idleTimer = UnityEngine.Random.Range(idleChangeInterval.x, idleChangeInterval.y);
-            }
-        }
-        else
-        {
-            idleTimer = UnityEngine.Random.Range(idleChangeInterval.x, idleChangeInterval.y);
-        }
-
-        animator.SetFloat(IdleVariantHash, idleVariant, idleBlendTime * 0.5f, Time.deltaTime);
+        MoveAndAnimate(targetVelocity);
     }
 
     // ---------------------------------------------------------------- Lock-on
@@ -491,13 +363,13 @@ public class PlayerController : MonoBehaviour
 
     private void SetGuard(GuardDirection direction)
     {
-        if (direction == Guard)
+        if (direction == guard)
             return;
-        Guard = direction;
+        guard = direction;
         Debug.Log($"[Combat] {name} guard -> {direction}");
     }
 
-    // ------------------------------------------------- Timed roll / attack
+    // ------------------------------------------------------------------ Roll
 
     private void StartRoll(Vector2 input)
     {
@@ -506,16 +378,10 @@ public class PlayerController : MonoBehaviour
         // towards/away from the target, A/D = sideways around it).
         if (input.sqrMagnitude > 0.01f)
         {
-            if (IsLockedOn)
-            {
-                yaw += Mathf.Atan2(input.x, input.y) * Mathf.Rad2Deg;
-            }
-            else
-            {
-                Vector3 dir = CameraRelative(input);
-                yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-            }
-            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 direction = IsLockedOn
+                ? transform.TransformDirection(new Vector3(input.x, 0f, input.y))
+                : CameraRelative(input);
+            SnapTo(direction);
         }
 
         rolling = true;
@@ -551,80 +417,6 @@ public class PlayerController : MonoBehaviour
         rolling = false;
         if (animator != null)
             animator.ResetTrigger(DodgeHash);
-    }
-
-    private void UpdateAttackStep()
-    {
-        float attackDistance = combat != null && !combat.IsHeavyAttack ? lightAttackDistance : heavyAttackDistance;
-        if (!IsAttacking || attackDistance <= 0f
-            || !TryGetAnimProgress(AttackTag, out float t, out bool leaving))
-        {
-            attackLastTime = 0f;
-            attackLastProgress = 0f;
-            return;
-        }
-
-        // The previous swing is still blending out and the new one hasn't
-        // started in the Animator yet (a fast chained tap): don't move on the
-        // old swing's progress, or the player would jump forward.
-        if (leaving)
-            return;
-
-        // A new swing started (chained attack): measure from zero again.
-        if (t < attackLastTime)
-            attackLastProgress = 0f;
-        attackLastTime = t;
-
-        MoveAlongCurve(attackProgress, attackDistance, t, ref attackLastProgress);
-    }
-
-    /// <summary>
-    /// Moves forward by the part of 'distance' covered since last frame,
-    /// according to how far through the animation we are.
-    /// </summary>
-    private void MoveAlongCurve(AnimationCurve curve, float distance, float t, ref float lastProgress)
-    {
-        float progress = curve.Evaluate(Mathf.Clamp01(t));
-        float step = (progress - lastProgress) * distance;
-        lastProgress = progress;
-
-        if (Mathf.Abs(step) > 0f)
-            controller.Move(transform.forward * step);
-    }
-
-    /// <summary>
-    /// How far (0-1) the state with this tag has played. Uses the Animator's own
-    /// clock, so it already accounts for clip length and playback speed.
-    /// 'leaving' is true while that state is blending out to another state.
-    /// </summary>
-    private bool TryGetAnimProgress(string tag, out float t, out bool leaving)
-    {
-        t = 0f;
-        leaving = false;
-        if (animator == null)
-            return false;
-
-        AnimatorStateInfo current = animator.GetCurrentAnimatorStateInfo(0);
-        bool inTransition = animator.IsInTransition(0);
-
-        if (inTransition)
-        {
-            AnimatorStateInfo next = animator.GetNextAnimatorStateInfo(0);
-            if (next.IsTag(tag))
-            {
-                t = next.normalizedTime;      // blending in
-                return true;
-            }
-        }
-
-        if (current.IsTag(tag))
-        {
-            t = current.normalizedTime;
-            leaving = inTransition;           // blending out
-            return true;
-        }
-
-        return false;
     }
 
     // ---------------------------------------------------------------- Input

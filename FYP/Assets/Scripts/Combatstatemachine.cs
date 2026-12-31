@@ -1,6 +1,5 @@
 using System;
 using UnityEngine;
-using UnityEngine.InputSystem;
 
 public enum CombatState
 {
@@ -8,15 +7,19 @@ public enum CombatState
     Windup,     // attack started, blade not dangerous yet
     Active,     // blade can hit (hit maths runs only in this state)
     Recovery,   // swing finished, fighter is vulnerable
-    Stunned,    // just got hit: flinching, can't act
+    Stunned,    // just got hit (flinching) or parried (reeling): can't act
     Staggered   // poise broken (GDD section 4): can't act or block, takes bonus damage
 }
 
 /// <summary>
-/// Combat state machine for Blade & Reflex.
+/// Combat state machine for Blade & Reflex, shared by the player and the
+/// enemies. A FighterController on the same object says which buttons are
+/// pressed and where the guard is: PlayerController reads the real ones,
+/// EnemyController turns commands into pretend ones (and starts its attacks
+/// with TryLightAttack).
 /// Attacks (left mouse button, gamepad: West / Square / X):
 ///   Tap  -> light attack, decided when the button is released. Locked on,
-///           the guard direction (PlayerController.Guard; GDD section 3)
+///           the guard direction (FighterController.Guard; GDD section 3)
 ///           picks the swing; not locked on, swings take turns through
 ///           freeSwingOrder (Left, Right) so each click shows a new one. The
 ///           Animator gets the side in "AttackIndex" (0 Left, 1 Right, 2 Top)
@@ -61,6 +64,10 @@ public enum CombatState
 ///   Blocked -> a block reaction plays (random, "BlockHitVariant") and you
 ///              slide back a little; you keep your guard.
 ///   Dodged  -> nothing.
+/// Being parried -> Stunned for parriedReelTime, guard down, so the opponent's
+///              riposte can land. If the parry also broke poise, the stagger
+///              comes first and the rest of the reel follows it. The riposte
+///              (or any other hit) ends the reel early.
 /// Poise broken (PoiseComponent) -> Staggered until the stagger ends: like a
 /// stun but longer, and set by PoiseComponent rather than stunTime.
 ///
@@ -68,7 +75,7 @@ public enum CombatState
 /// blade against every HitBody's capsules. When it reports a target, that
 /// target's Health resolves the attack. Each target can be hit once per swing.
 /// </summary>
-public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
+public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry, IAttacker
 {
     [Header("References (auto-filled if left empty)")]
     [SerializeField] private Animator animator;
@@ -102,6 +109,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     [SerializeField] private float parryMissRecovery = 0.4f;
     [Tooltip("Stamina a missed parry costs (GDD frame data: 10).")]
     [SerializeField] private float parryMissStaminaCost = 10f;
+
+    [Tooltip("Seconds this fighter reels, guard down, when its attack is parried. Keep it longer than the riposte window (1.2) plus the time a light attack takes to land (about 0.5), so no riposte is blocked.")]
+    [SerializeField] private float parriedReelTime = 1.8f;
 
     [Header("Riposte")]
     [Tooltip("Seconds after a parry in which the next light attack is a riposte (GDD section 4: 1.2). 0 = no ripostes.")]
@@ -163,20 +173,25 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     private Vector3 knockbackVelocity;
     private float knockbackTimer;
 
-    private PlayerController mover;
+    private FighterController fighter;
     private HitCalculator hitCalculator;
     private ParryWindow parryWindow;
     private RiposteWindow riposteWindow;
 
     private float timeInState;
+    private float stunLength;     // how long the current stun lasts: stunTime, or a reel
+    private float reelUntil;      // Time.time until which being parried keeps this fighter reeling
 
     public CombatState State { get; private set; } = CombatState.Idle;
 
-    /// <summary>The player may only walk while idle.</summary>
+    /// <summary>The fighter may only walk while idle.</summary>
     public bool CanMove => State == CombatState.Idle;
 
     /// <summary>True only while the blade is allowed to hit something.</summary>
     public bool IsAttackActive => State == CombatState.Active;
+
+    /// <summary>An attack has started and its blade is not dangerous yet: the time to block, or to feint.</summary>
+    public bool IsWindingUp => State == CombatState.Windup;
 
     /// <summary>True while the guard is up.</summary>
     public bool IsBlocking { get; private set; }
@@ -187,10 +202,10 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     /// false (StaminaComponent).
     /// </summary>
     public bool IsActing => State != CombatState.Idle || IsBlocking
-                         || (mover != null && (mover.IsDodging || mover.IsRunning));
+                         || (fighter != null && (fighter.IsDodging || fighter.IsRunning));
 
-    /// <summary>The guard direction, chosen by PlayerController (Top if there is none).</summary>
-    public GuardDirection Guard => mover != null ? mover.Guard : GuardDirection.Top;
+    /// <summary>The guard direction, chosen by the FighterController (Top if there is none).</summary>
+    public GuardDirection Guard => fighter != null ? fighter.Guard : GuardDirection.Top;
 
     /// <summary>True if the current (or last) attack is the heavy one.</summary>
     public bool IsHeavyAttack { get; private set; }
@@ -208,7 +223,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         if (animator == null)
             animator = GetComponentInChildren<Animator>();
 
-        mover = GetComponent<PlayerController>();
+        fighter = GetComponent<FighterController>();
         characterController = GetComponent<CharacterController>();
         stamina = GetComponent<StaminaComponent>();
         parryWindow = new ParryWindow(parryWindowLength, parryMissRecovery);
@@ -249,8 +264,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     {
         UpdateKnockback();
 
-        bool dodging = mover != null && mover.IsDodging;
-        ReadBlockButton(out bool blockPressed, out bool blockHeld);
+        bool dodging = fighter != null && fighter.IsDodging;
+        bool blockPressed = fighter != null && fighter.BlockPressed;
+        bool blockHeld = fighter != null && fighter.BlockHeld;
         feintRecoveryLeft = Mathf.Max(0f, feintRecoveryLeft - Time.deltaTime);
         // A block press that cancels an attack is used up by the feint: the
         // guard goes up below if it is held, but no parry window opens.
@@ -292,7 +308,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
 
         if (State == CombatState.Stunned)
         {
-            if (timeInState >= stunTime)
+            if (timeInState >= stunLength)
             {
                 animator.ResetTrigger(HitHash);
                 SetState(CombatState.Idle);
@@ -306,17 +322,6 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
                              "Check the Animation Events on the attack clip. Forcing Idle.");
             SetState(CombatState.Idle);
         }
-    }
-
-    // Block / parry button: right mouse button or the gamepad's left bumper.
-    private static void ReadBlockButton(out bool pressed, out bool held)
-    {
-        Mouse mouse = Mouse.current;
-        Gamepad pad = Gamepad.current;
-        pressed = (mouse != null && mouse.rightButton.wasPressedThisFrame)
-               || (pad != null && pad.leftShoulder.wasPressedThisFrame);
-        held = (mouse != null && mouse.rightButton.isPressed)
-            || (pad != null && pad.leftShoulder.isPressed);
     }
 
     // The guard can go up (block or parry window): idle and not rolling.
@@ -389,7 +394,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     /// the next UpdateParry closes the window.
     /// </summary>
     public bool IsParryOpen => parryWindow != null && parryWindow.IsOpen
-                            && CanGuardNow(mover != null && mover.IsDodging);
+                            && CanGuardNow(fighter != null && fighter.IsDodging);
 
     /// <summary>Health parried an attack: use up the parry window, so one press parries one attack, and open the riposte window.</summary>
     public void ConsumeParry(Transform attacker)
@@ -404,16 +409,10 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     // Tap = light attack (on release), hold = heavy attack (once held long enough).
     private void UpdateAttackInput()
     {
-        Mouse mouse = Mouse.current;
-        Gamepad pad = Gamepad.current;
-        // A click that only takes back the mouse cursor is not an attack.
-        bool clickForCursor = mover != null && mover.IsClickForCursor;
-        bool pressed = (mouse != null && mouse.leftButton.wasPressedThisFrame && !clickForCursor)
-                    || (pad != null && pad.buttonWest.wasPressedThisFrame);
-        bool held = (mouse != null && mouse.leftButton.isPressed)
-                 || (pad != null && pad.buttonWest.isPressed);
+        if (fighter == null)
+            return;
 
-        if (pressed)
+        if (fighter.AttackPressed)
         {
             attackPressPending = true;
             attackPressStart = Time.time;
@@ -421,7 +420,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         if (!attackPressPending)
             return;
 
-        if (!held)
+        if (!fighter.AttackHeld)
         {
             attackPressPending = false;
             TryLightAttack();
@@ -434,11 +433,11 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     }
 
     /// <summary>
-    /// Start a light attack. Locked on: from the guard direction. Not locked
-    /// on: the next side in freeSwingOrder, so each click shows a different
-    /// swing. Inside the riposte window it is a riposte (IsRiposte). Returns
-    /// false if the fighter can't attack right now (busy, blocking, just
-    /// feinted or out of stamina).
+    /// Start a light attack. Aimed (an enemy, or the player locked on): from
+    /// the guard direction. Not aimed: the next side in freeSwingOrder, so each
+    /// click shows a different swing. Inside the riposte window it is a riposte
+    /// (IsRiposte). Returns false if the fighter can't attack right now (busy,
+    /// blocking, just feinted or out of stamina).
     /// </summary>
     public bool TryLightAttack()
     {
@@ -478,8 +477,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     /// <summary>
     /// Feint (GDD section 4): cancel the current attack during its wind-up and
     /// give back feintRefundShare of the stamina it cost. Called for a block
-    /// press here and for a roll by PlayerController; 'into' is only for the
-    /// log. Returns false (nothing changes) if no attack is winding up.
+    /// press here, for a roll by PlayerController, and by EnemyController;
+    /// 'into' is only for the log. Returns false (nothing changes) if no
+    /// attack is winding up.
     /// </summary>
     public bool TryFeint(string into)
     {
@@ -497,13 +497,13 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         return true;
     }
 
-    // The guard is only chosen while locked on; otherwise take turns through
+    // The player only chooses the guard while locked on; otherwise take turns through
     // freeSwingOrder. AttackDirection is set from it, so blocks are judged on
     // the side the swing visibly comes from.
     private GuardDirection NextLightDirection()
     {
-        bool lockedOn = mover != null && mover.IsLockedOn;
-        if (lockedOn || freeSwingOrder == null || freeSwingOrder.Length == 0)
+        bool aimed = fighter != null && fighter.AimsAttacks;
+        if (aimed || freeSwingOrder == null || freeSwingOrder.Length == 0)
             return Guard;
         GuardDirection next = freeSwingOrder[freeSwingIndex % freeSwingOrder.Length];
         freeSwingIndex = (freeSwingIndex + 1) % freeSwingOrder.Length;
@@ -533,12 +533,13 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         if (result == HitResult.Hit)
         {
             riposteWindow.Close();   // the chance is lost
+            reelUntil = 0f;          // one parry gives one free hit
             // A hit that broke poise has already started the stagger
             // (Health applies poise first); don't shorten it to a stun.
             if (State != CombatState.Staggered)
             {
                 CancelAttack();
-                SetState(CombatState.Stunned);
+                Stun(stunTime);
             }
             PlayHitReaction();
             StartKnockback(attacker, knockbackDistance);
@@ -581,7 +582,29 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
     private void EndStagger()
     {
         animator.ResetTrigger(HitHash);
-        SetState(CombatState.Idle);
+        float reelLeft = reelUntil - Time.time;
+        if (reelLeft > 0f)
+            Stun(reelLeft);   // the parry that broke its poise keeps its guard down a little longer
+        else
+            SetState(CombatState.Idle);
+    }
+
+    private void Stun(float seconds)
+    {
+        stunLength = seconds;
+        SetState(CombatState.Stunned);
+    }
+
+    // This fighter's attack was parried. The poise damage has already been
+    // dealt (Health), so it may be staggered by now.
+    private void OnAttackParried()
+    {
+        reelUntil = Time.time + parriedReelTime;
+        if (State == CombatState.Staggered)
+            return;   // EndStagger carries on with the reel
+        CancelAttack();
+        PlayHitReaction();   // placeholder: there is no recoil clip yet
+        Stun(parriedReelTime);
     }
 
     // Drop any queued attack trigger so it can't fire after the stun or feint.
@@ -631,7 +654,7 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
 
     // HitCalculator found a target this swing (once per target per swing).
     // Every attack rule goes through here; the target's Health resolves the
-    // guard, stamina and poise (DefenceRules). Parries and body-part
+    // guard, stamina and poise (DefenceRules). Body-part
     // multipliers will read 'hit' (which part, where on the blade, when).
     private void OnBladeHit(HitBody target, BladeHit hit)
     {
@@ -641,7 +664,8 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry
         var attack = IsHeavyAttack
             ? new AttackInfo(heavyDamage, heavyPoiseDamage, AttackDirection, true)
             : new AttackInfo(lightDamage, lightPoiseDamage, AttackDirection, false);
-        target.Health.TakeHit(attack, transform);
+        if (target.Health.TakeHit(attack, transform) == HitResult.Parried)
+            OnAttackParried();
     }
 
     // ---- Animation Event receivers (names must match the events exactly) ----

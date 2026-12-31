@@ -1,7 +1,7 @@
 /// <summary>
-/// Anything that can hold a guard: the player (CombatStateMachine) and the
-/// training dummy. Health reads it on the same GameObject to decide whether
-/// an attack is blocked (see DefenceRules).
+/// Anything that can hold a guard: the player and the enemies
+/// (CombatStateMachine) and the training dummy. Health reads it on the same
+/// GameObject to decide whether an attack is blocked (see DefenceRules).
 /// </summary>
 public interface IGuard
 {

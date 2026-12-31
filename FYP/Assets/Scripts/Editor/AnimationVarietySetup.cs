@@ -11,7 +11,7 @@ using UnityEngine;
 ///
 /// 1. Idle: the idle point of the Locomotion 2D blend tree becomes a 1D
 ///    "Idle Variants" tree on IdleVariant (four idle clips);
-///    PlayerController drifts between them while standing still. Each idle
+///    FighterController drifts between them while standing still. Each idle
 ///    bakes its root movement into the pose so the feet don't slide.
 /// 2. Attacks: one light swing per guard direction, states
 ///    Attack_Light_Left / _Right / _Top (AttackLight trigger + AttackIndex
