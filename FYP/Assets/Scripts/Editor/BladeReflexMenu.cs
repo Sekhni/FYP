@@ -11,8 +11,8 @@ using UnityEngine;
 ///
 /// "Add Enemy" copies the Player (rig, sword, body capsules and combat
 /// values) and swaps its PlayerController for an EnemyController and an
-/// EnemyDrill, 8 m to the Player's right (further enemies stand beside the
-/// first). Set the Player up first (the other
+/// EnemyBrain that fights as the Brawler, 8 m to the Player's right (further
+/// enemies stand beside the first). Set the Player up first (the other
 /// items), and add a new enemy after changing the Player's values.
 ///
 /// "Set Up HUD" adds a "Combat HUD" object with a CombatHud (the health,
@@ -33,6 +33,7 @@ public static class BladeReflexMenu
 {
     private const string SwordBoneName = "Sword_joint";   // mixamorig:Sword_joint on the Paladin rig
     private const string EnemyMaterialPath = "Assets/Materials/Enemy.mat";
+    private const string BrawlerPath = "Assets/Enemies/Brawler.asset";
     private const float EnemyDistance = 8f;   // metres; duels start about 8 m apart (GDD section 6)
 
     [MenuItem("Tools/Blade and Reflex/Add Training Dummy")]
@@ -126,10 +127,15 @@ public static class BladeReflexMenu
 
         Undo.DestroyObjectImmediate(enemy.GetComponent<PlayerController>());
         CopySharedMovement(player, Undo.AddComponent<EnemyController>(enemy));
-        Undo.AddComponent<EnemyDrill>(enemy);
+        var brain = new SerializedObject(Undo.AddComponent<EnemyBrain>(enemy));
+        var brawler = AssetDatabase.LoadAssetAtPath<EnemyProfile>(BrawlerPath);
+        if (brawler == null)
+            Debug.LogWarning($"Add Enemy: {BrawlerPath} is missing. Set the enemy's Enemy Profile by hand, or it won't fight.");
+        brain.FindProperty("profile").objectReferenceValue = brawler;
+        brain.ApplyModifiedProperties();
 
         var health = new SerializedObject(enemy.GetComponent<Health>());
-        health.FindProperty("displayName").stringValue = "Enemy";
+        health.FindProperty("displayName").stringValue = brawler != null ? brawler.name : "Enemy";
         health.ApplyModifiedProperties();
 
         // Its attacks run on Animation Events and its blade follows its bones,

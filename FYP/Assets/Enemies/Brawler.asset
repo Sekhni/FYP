@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 67fb8bf55f579fb46b71ad9dbde01863, type: 3}
+  m_Name: Brawler
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyProfile
+  personality:
+    attackWeight: 1.5
+    blockWeight: 1
+    parryWeight: 0
+    feintWeight: 0
+    retreatWeight: 0
+    waitWeight: 0.5
+    staminaCaution: 0
+    spamResponse: 0.5
+    guardsLastUsedSide: 0
+  reactionDelay: 0.3
+  reactionVariation: 0.1
+  parryTimingError: 0.12
+  pauseChance: 0.4
+  pauseTime: 1
+  windedUntilStamina: 0.4
+  windedHits: 2

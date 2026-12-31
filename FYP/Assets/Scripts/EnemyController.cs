@@ -3,8 +3,7 @@ using UnityEngine;
 /// <summary>
 /// An enemy's body (GDD section 5): it carries out commands with the same
 /// movement, combat, stamina and poise components as the player, but decides
-/// nothing itself. EnemyDrill gives the commands for now; the enemy AI
-/// (EnemyBrain, which scores actions with ActionScorer) will replace it.
+/// nothing itself. EnemyBrain (the enemy AI) gives the commands.
 ///
 /// Always faces its target (the player), except in the middle of an attack.
 /// Commands:
@@ -57,11 +56,17 @@ public class EnemyController : FighterController
 
     public bool IsDead => health != null && health.IsDead;
 
+    /// <summary>Who it fights (null until Start, or if there is no player).</summary>
+    public FighterController Target => target;
+
     /// <summary>There is a target and it is alive.</summary>
     public bool HasTarget => target != null && target.isActiveAndEnabled && (targetHealth == null || !targetHealth.IsDead);
 
     /// <summary>Metres to the target along the ground (infinite without one).</summary>
     public float DistanceToTarget => target != null ? ToTarget().magnitude : float.PositiveInfinity;
+
+    /// <summary>Degrees between where it faces and the target (0 = straight ahead).</summary>
+    public float AngleToTarget => Vector3.Angle(transform.forward, ToTarget());
 
     /// <summary>Close enough that Approach has stopped (with a little slack).</summary>
     public bool IsClose => DistanceToTarget <= closeDistance + 0.1f;

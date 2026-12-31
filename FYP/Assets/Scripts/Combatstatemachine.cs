@@ -396,6 +396,9 @@ public class CombatStateMachine : MonoBehaviour, IGuard, IActing, IParry, IAttac
     public bool IsParryOpen => parryWindow != null && parryWindow.IsOpen
                             && CanGuardNow(fighter != null && fighter.IsDodging);
 
+    /// <summary>A parry was missed a moment ago: no block or parry until this is over (read by the enemy AI).</summary>
+    public bool IsRecoveringFromMissedParry => parryWindow != null && parryWindow.InMissRecovery;
+
     /// <summary>Health parried an attack: use up the parry window, so one press parries one attack, and open the riposte window.</summary>
     public void ConsumeParry(Transform attacker)
     {

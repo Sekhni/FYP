@@ -36,6 +36,8 @@ public struct CombatSituation
     public float OwnStamina;
     public float OwnPoise;
     public float OwnHealth;
+    /// <summary>The enemy is taking a short pause between its attacks: no attack or feint for now.</summary>
+    public bool PausesAttacks;
 
     public float PlayerStamina;
     public float PlayerPoise;
@@ -68,7 +70,7 @@ public class EnemyPersonality
     [Min(0f)] public float feintWeight = 1f;
     [Tooltip("How much this enemy likes to back away.")]
     [Min(0f)] public float retreatWeight = 1f;
-    [Tooltip("How much this enemy likes to wait.")]
+    [Tooltip("How much this enemy likes to wait. Waiting is also how it walks closer, so don't set it to 0.")]
     [Min(0f)] public float waitWeight = 1f;
 
     [Tooltip("How much low stamina holds this enemy back. 0 = it ignores its own stamina.")]
@@ -116,7 +118,8 @@ public struct EnemyDecision
 ///           in front of a coming attack that it is facing.
 ///
 /// An action that can't work now scores 0: out of range, facing away, no
-/// stamina for an attack, feint or block, or attacking a rolling player. This
+/// stamina for an attack, feint or block, attacking a rolling player, or an
+/// attack or feint during a pause between attacks. This
 /// only picks an action: the reaction delay, the timing of a parry and the
 /// movement belong to the caller, which also shouldn't ask while the enemy
 /// can't act (staggered, or in the middle of an attack).
@@ -414,7 +417,7 @@ public class ActionScorer
 
     private bool CanSwing(CombatSituation s)
     {
-        return s.OwnStamina > 0f && IsFacing(s) && s.Distance <= attackRange;
+        return s.OwnStamina > 0f && !s.PausesAttacks && IsFacing(s) && s.Distance <= attackRange;
     }
 
     private bool IsFacing(CombatSituation s)

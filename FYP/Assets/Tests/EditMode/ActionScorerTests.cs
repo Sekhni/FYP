@@ -104,6 +104,17 @@ public class ActionScorerTests
     }
 
     [Test]
+    public void GuardsInsteadOfAttackingDuringAPause()
+    {
+        CombatSituation s = Fresh();
+        s.PausesAttacks = true;
+        personality.waitWeight = 0.5f;   // as the Brawler
+        Assert.AreEqual(EnemyAction.Block, Choose(s).Action);
+        Assert.AreEqual(0f, Score(EnemyAction.AttackLeft, s), Tol);
+        Assert.AreEqual(0f, Score(EnemyAction.Feint, s), Tol);
+    }
+
+    [Test]
     public void DoesNotSwingAtARollingPlayer()
     {
         CombatSituation s = Fresh(PlayerStance.Dodging);

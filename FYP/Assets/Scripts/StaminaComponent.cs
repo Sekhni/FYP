@@ -9,7 +9,8 @@ using UnityEngine;
 ///   - Blocks (decided by Health / DefenceRules) and missed parries
 ///     (CombatStateMachine) pay with Spend, which is never refused.
 ///   - A feint returns part of its attack's cost with GiveBack
-///     (CombatStateMachine).
+///     (CombatStateMachine); so does a winded enemy's second wind
+///     (EnemyBrain).
 ///   - Stamina only comes back while the fighter isn't acting (IActing on
 ///     the same object: CombatStateMachine or TrainingDummy), so attacking,
 ///     blocking or rolling holds it where it is.
@@ -68,7 +69,7 @@ public class StaminaComponent : MonoBehaviour
         Report(cost, reason, wasEmpty);
     }
 
-    /// <summary>Return part of what an action cost (a feint). Doesn't restart the regen delay.</summary>
+    /// <summary>Return part of what an action cost (a feint, or a winded enemy's second wind). Doesn't restart the regen delay.</summary>
     public void GiveBack(float amount, string reason)
     {
         if (amount <= 0f)

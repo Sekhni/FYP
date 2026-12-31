@@ -6588,7 +6588,7 @@ PrefabInstance:
       addedObject: {fileID: 831412365}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 831412364}
+      addedObject: {fileID: 831412373}
   m_SourcePrefab: {fileID: 100100000, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
 --- !u!1 &337248113 stripped
 GameObject:
@@ -15648,22 +15648,6 @@ Transform:
   - {fileID: 845037210}
   m_Father: {fileID: 25386277}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
---- !u!114 &831412364
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 337248113}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: e14d88ec844833c4aa905e27f0664616, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::EnemyDrill
-  noticeRange: 10
-  guardTime: 1.5
-  retreatTime: 1
-  restTime: 1.5
 --- !u!114 &831412365
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -15903,7 +15887,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6d4fffb5f49c6e74d8b30b0174067682, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Health
-  displayName: Enemy
+  displayName: Brawler
   maxHealth: 100
   refillAfterDeath: 2
   blockArc: 120
@@ -15978,6 +15962,54 @@ CharacterController:
   m_SkinWidth: 0.025
   m_MinMoveDistance: 0.001
   m_Center: {x: 0, y: 0.85, z: 0}
+--- !u!114 &831412373
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 337248113}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 25d5775218216ad47b7b5ceb8509cc9e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EnemyBrain
+  profile: {fileID: 11400000, guid: 02bccd1fa55db5844bf3e1206c76df65, type: 2}
+  noticeRange: 20
+  thinkInterval: 0.15
+  scorer:
+    attackRange: 1.5
+    threatRange: 2.5
+    safeRange: 5
+    facingAngle: 45
+    attackBase: 0.4
+    attackOpenBonus: 0.4
+    attackStaggeredBonus: 0.6
+    attackTiredPlayerBonus: 0.3
+    attackLowPoisePlayerBonus: 0.2
+    attackGuardedPenalty: 0.3
+    loweredGuardShare: 0.3
+    attackTradePenalty: 0.4
+    blockBase: 0.2
+    blockThreatBonus: 0.5
+    blockSpamBonus: 0.1
+    blockLowHealthBonus: 0.1
+    parryBase: 0.5
+    parrySpamBonus: 0.4
+    parryFeintPenalty: 0.5
+    feintBase: 0.2
+    feintDefensivePlayerBonus: 0.4
+    retreatBase: 0.1
+    retreatLowStaminaBonus: 0.5
+    retreatLowPoiseBonus: 0.4
+    retreatLowHealthBonus: 0.1
+    waitBase: 0.25
+    waitLowStaminaBonus: 0.6
+    spamCount: 3
+  lightImpactTime: 0.5
+  heavyImpactTime: 0.6
+  feintAfter: 0.2
+  logDecisions: 1
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
