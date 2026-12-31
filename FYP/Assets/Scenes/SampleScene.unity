@@ -465,7 +465,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.039
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
       propertyPath: m_LocalPosition.z
@@ -835,8 +835,8 @@ MonoBehaviour:
   walkSpeed: 1.43
   runSpeed: 3.95
   backwardSpeedFactor: 0.8
-  accelerationTime: 0.15
-  decelerationTime: 0.1
+  accelerationTime: 0.08
+  decelerationTime: 0.04
   gravity: -20
   lightAttackDistance: 0.3
   heavyAttackDistance: 1
@@ -1127,13 +1127,13 @@ CharacterController:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Height: 1.8
-  m_Radius: 0.3
+  m_Height: 1.65
+  m_Radius: 0.25
   m_SlopeLimit: 45
   m_StepOffset: 0.3
-  m_SkinWidth: 0.08
+  m_SkinWidth: 0.025
   m_MinMoveDistance: 0.001
-  m_Center: {x: 0, y: 0.9, z: 0}
+  m_Center: {x: 0, y: 0.85, z: 0}
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
@@ -1799,7 +1799,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
       propertyPath: m_LocalPosition.y
-      value: 0.039
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: -8679921383154817045, guid: 8b3bbccce52b2ce44b86242534d01912, type: 3}
       propertyPath: m_LocalPosition.z
@@ -1935,8 +1935,8 @@ MonoBehaviour:
   walkSpeed: 1.43
   runSpeed: 3.95
   backwardSpeedFactor: 0.8
-  accelerationTime: 0.15
-  decelerationTime: 0.1
+  accelerationTime: 0.08
+  decelerationTime: 0.04
   gravity: -20
   lightAttackDistance: 0.3
   heavyAttackDistance: 1
@@ -2089,13 +2089,13 @@ CharacterController:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
-  m_Height: 1.8
-  m_Radius: 0.3
+  m_Height: 1.65
+  m_Radius: 0.25
   m_SlopeLimit: 45
   m_StepOffset: 0.3
-  m_SkinWidth: 0.08
+  m_SkinWidth: 0.025
   m_MinMoveDistance: 0.001
-  m_Center: {x: 0, y: 0.9, z: 0}
+  m_Center: {x: 0, y: 0.85, z: 0}
 --- !u!114 &1646528646
 MonoBehaviour:
   m_ObjectHideFlags: 0

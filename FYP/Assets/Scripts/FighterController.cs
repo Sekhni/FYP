@@ -30,10 +30,10 @@ public abstract class FighterController : MonoBehaviour
              "The walk-back clip travels at about 1.09 m/s (0.76 of walk speed).")]
     [Range(0.3f, 1f)]
     [SerializeField] protected float backwardSpeedFactor = 0.8f;
-    [Tooltip("How quickly the fighter reaches full speed, in seconds.")]
-    [SerializeField] private float accelerationTime = 0.15f;
-    [Tooltip("How quickly the fighter stops, in seconds.")]
-    [SerializeField] private float decelerationTime = 0.1f;
+    [Tooltip("Smoothing time in seconds while speeding up or turning (almost complete after about 2.5 times this). Larger values feel slippery.")]
+    [SerializeField] private float accelerationTime = 0.08f;
+    [Tooltip("Smoothing time in seconds while slowing down (almost complete after about 2.5 times this). Larger values feel slippery.")]
+    [SerializeField] private float decelerationTime = 0.04f;
     [SerializeField] private float gravity = -20f;
 
     [Header("Attacks")]

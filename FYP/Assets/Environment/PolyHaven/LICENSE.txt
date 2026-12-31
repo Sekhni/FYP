@@ -1,0 +1,10 @@
+The models and textures in this folder are from Poly Haven (https://polyhaven.com)
+and are released under CC0 (public domain): free to use, no credit required.
+
+  Modular Fort 01        https://polyhaven.com/a/modular_fort_01
+  Large Castle Door      https://polyhaven.com/a/large_castle_door
+  Gothic Statue          https://polyhaven.com/a/gothic_statue
+  Cobblestone Floor 001  https://polyhaven.com/a/cobblestone_floor_001
+
+Downloaded 2026-12-31 at 2K. Texture maps the arena does not use (roughness,
+metal, plaster, mask) were left out to keep the repository small.

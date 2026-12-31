@@ -8,10 +8,12 @@ using UnityEngine;
 /// "Tools > Blade and Reflex > Set Up Lock-On" prepares everything lock-on
 /// needs. Safe to run again: each step is skipped if it is already done.
 ///
-/// 1. Strafe animations: makes the walk-back and strafe-walk clips loop, and
-///    replaces the Locomotion state's 1D blend tree (driven by Speed) with a
-///    2D one driven by MoveX / MoveZ, with each clip placed at the speed and
-///    direction it actually travels (measured from the clips).
+/// 1. Strafe animations: makes the walk-back and strafe-walk clips loop, makes
+///    every moving clip keep its own direction (see KeepClipDirection), turns
+///    on Foot IK for the Locomotion state, and replaces its 1D blend tree
+///    (driven by Speed) with a 2D one driven by MoveX / MoveZ, with each clip
+///    placed at the speed and direction it actually travels (measured from
+///    the clips).
 ///    These are asset changes saved straight to disk: Ctrl+Z does not undo
 ///    them (use version control).
 /// 2. Camera: puts a Cinemachine Brain on the Main Camera (removing any
@@ -74,10 +76,15 @@ public static class LockOnSetup
 
     private static void SetUpLocomotion()
     {
-        // The FBX clips must loop to be used in a blend tree.
-        foreach (var (path, _) in LocomotionClips)
+        foreach (var (path, velocity) in LocomotionClips)
+        {
+            // The FBX clips must loop to be used in a blend tree.
             if (path.EndsWith(".fbx"))
                 MakeFbxClipLoop(path);
+            // The idle doesn't travel, so it has no direction to keep.
+            if (velocity != Vector2.zero)
+                KeepClipDirection(path);
+        }
 
         var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ControllerPath);
         if (controller == null)
@@ -94,6 +101,15 @@ public static class LockOnSetup
         {
             Debug.LogWarning("Set Up Lock-On: no 'Locomotion' state in the Animator Controller.");
             return;
+        }
+
+        // Foot IK keeps the feet where the clip put them, whatever the
+        // character's proportions, so planted feet slide less.
+        if (!locomotion.iKOnFeet)
+        {
+            locomotion.iKOnFeet = true;
+            EditorUtility.SetDirty(locomotion);
+            AssetDatabase.SaveAssets();
         }
 
         if (locomotion.motion is BlendTree existing && existing.name == BlendTreeName)
@@ -166,6 +182,42 @@ public static class LockOnSetup
         clips[0].loopTime = true;
         importer.clipAnimations = clips;
         importer.SaveAndReimport();
+    }
+
+    // By default Unity turns a clip so that the body faces straight ahead. In
+    // the strafe clips the hips are turned towards the walking direction, so
+    // that made the legs walk about 70 degrees away from where the fighter
+    // moves, and the feet slid. "Original" keeps the direction the clip was
+    // made with; the rotation is baked into the pose, as root motion is off.
+    // (The baking option is called loopBlendOrientation on a .anim clip and
+    // lockRootRotation on an FBX importer.)
+    private static void KeepClipDirection(string path)
+    {
+        if (AssetImporter.GetAtPath(path) is ModelImporter importer)
+        {
+            ModelImporterClipAnimation[] clips = importer.clipAnimations;
+            if (clips == null || clips.Length == 0)
+                clips = importer.defaultClipAnimations;
+            if (clips.Length == 0 || (clips[0].lockRootRotation && clips[0].keepOriginalOrientation))
+                return;
+            clips[0].lockRootRotation = true;
+            clips[0].keepOriginalOrientation = true;
+            importer.clipAnimations = clips;
+            importer.SaveAndReimport();
+            return;
+        }
+
+        AnimationClip clip = LoadClip(path);
+        if (clip == null)
+            return;
+        AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(clip);
+        if (settings.loopBlendOrientation && settings.keepOriginalOrientation)
+            return;
+        settings.loopBlendOrientation = true;
+        settings.keepOriginalOrientation = true;
+        AnimationUtility.SetAnimationClipSettings(clip, settings);
+        EditorUtility.SetDirty(clip);
+        AssetDatabase.SaveAssetIfDirty(clip);
     }
 
     private static AnimationClip LoadClip(string path)
