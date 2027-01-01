@@ -23,7 +23,7 @@ using UnityEngine;
 ///    HUD: Tools > Blade and Reflex > Set Up HUD.)
 ///
 /// The clip speeds below are the single source for the blend tree; the
-/// FighterController and PlayerController tooltips and CLAUDE.md quote them.
+/// FighterController and PlayerController tooltips quote them.
 ///
 /// This file must stay inside a folder called "Editor".
 /// </summary>
